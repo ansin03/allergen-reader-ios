@@ -16,10 +16,10 @@ const MUTED = '#9CA3AF';
 const BORDER = '#E5E7EB';
 
 function highlightIngredients(ingredients: string[], detected: DetectedAllergen[]) {
-  const matchedIngredients = detected.map(d => d.ingredient.toLowerCase().trim());
+  const matchedIngredients = detected.map(d => d.ingredient.toLowerCase().trim()).filter(Boolean);
   const isHighlighted = (ingredient: string) => {
     const ing = ingredient.toLowerCase().trim();
-    return matchedIngredients.some(m => ing === m || ing.includes(m) || m.includes(ing));
+    return matchedIngredients.some(m => ing !== '' && (ing === m || ing.includes(m) || m.includes(ing)));
   };
   return (
     <>
