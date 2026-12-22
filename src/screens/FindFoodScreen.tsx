@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity, Linking } from 'react-native';
 import { Allergen } from '../types';
 import { RESTAURANTS } from '../data/restaurants';
@@ -9,8 +9,12 @@ const orList = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).j
 
 export default function FindFoodScreen({ allergens }: { allergens: Allergen[] }) {
   // Starts from the saved list. Changing it here does not change the saved list.
-  const [options] = useState(() => [...new Set([...STANDARD, ...avoidFromProfile(allergens)])]);
-  const [avoid, setAvoid] = useState(() => avoidFromProfile(allergens));
+  const saved = avoidFromProfile(allergens);
+  const savedKey = JSON.stringify(saved);
+  const options = [...new Set([...STANDARD, ...saved])];
+  const [avoid, setAvoid] = useState(saved);
+  // This tab stays open in the background, so pick up changes made in Settings.
+  useEffect(() => setAvoid(saved), [savedKey]);
   const [query, setQuery] = useState('');
   const [showLeftOut, setShowLeftOut] = useState(false);
 
@@ -48,6 +52,8 @@ export default function FindFoodScreen({ allergens }: { allergens: Allergen[] })
             <Text style={styles.body}>
               {uncovered.length > 0
                 ? `Can't answer this one. ${r.name}'s table doesn't report ${orList(uncovered).toLowerCase()}. Ask the restaurant.`
+                : fits.length + leftOut.length === 0
+                ? 'Nothing on this menu matches your search.'
                 : avoid.length === 0
                 ? 'Showing everything. Tap what you avoid to narrow it down.'
                 : `${fits.length} of ${fits.length + leftOut.length} items have no ${orList(avoid).toLowerCase()} listed.`}
