@@ -19,6 +19,7 @@ const MUTED = '#9CA3AF';
 const BORDER = '#E5E7EB';
 
 interface Props {
+  initialAllergens?: Allergen[];
   onComplete: (profile: Profile) => void;
 }
 
@@ -31,10 +32,10 @@ const FEATURES = [
   ['📋', 'Full scan history'],
 ];
 
-export default function OnboardingScreen({ onComplete }: Props) {
+export default function OnboardingScreen({ initialAllergens, onComplete }: Props) {
   const [step,               setStep]              = useState(0);
   const [profileName,        setProfileName]        = useState('');
-  const [allergens,          setAllergens]          = useState<Allergen[]>(DEFAULT_ALLERGENS);
+  const [allergens,          setAllergens]          = useState<Allergen[]>(initialAllergens?.length ? initialAllergens : DEFAULT_ALLERGENS);
   const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
 
   const toggle = (id: string) =>

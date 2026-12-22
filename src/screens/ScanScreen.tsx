@@ -73,7 +73,7 @@ export default function ScanScreen({ allergens, onResult, isOnline = true }: Pro
         Alert.alert(result.unverified ? 'Could Not Confirm This Is Safe' : 'Cannot Read Label', msg, [{ text: 'Retake', onPress: () => {} }]);
         return;
       }
-      onResult(result, uri);
+      onResult({ ...result, checkedAllergens: activeNames }, uri);
     } catch (err) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Analysis Error', `${err instanceof Error ? err.message : String(err)}`);
