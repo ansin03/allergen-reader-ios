@@ -68,7 +68,7 @@ export default function App() {
   const storage = useRef<Promise<unknown>>(Promise.resolve());
   const storePending = (list: Allergen[] | null, email = userRef.current?.email) => {
     storage.current = storage.current
-      .then(() => email && (list ? AsyncStorage.setItem(pendingKey(email), JSON.stringify(list)) : AsyncStorage.removeItem(pendingKey(email))))
+      .then(() => { if (email) return list ? AsyncStorage.setItem(pendingKey(email), JSON.stringify(list)) : AsyncStorage.removeItem(pendingKey(email)); })
       .catch(() => {});
     return storage.current;
   };
