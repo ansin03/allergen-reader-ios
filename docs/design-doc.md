@@ -228,11 +228,15 @@ Safety rating is computed on the **client** at display time, not stored as-is, s
 ```
 ingredientsVisible === false         → 'unknown'
 detectedAllergens ∩ enabledAllergens → 'danger'
-traceAllergens    ∩ enabledAllergens → 'warning'
+traceAllergens    ∩ enabledAllergens → 'danger' if any is fatal, else 'warning'
+no ingredients read                  → 'unknown'
+AI flagged it, but nothing matched   → 'unknown' (never 'safe')
 otherwise                            → 'safe'
 ```
 
-This means a historical scan result will re-evaluate if the user later enables a new allergen.
+The logic lives in `src/services/verdict.ts` and is shared by the Result, Home and History screens.
+
+Past scans are re-evaluated against the current list, but the AI only looked for allergens that were enabled at scan time. The app tells users to rescan if their list has changed.
 
 ---
 
