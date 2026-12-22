@@ -21,7 +21,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 
 import { Allergen, AllergenSeverity, HistoryItem, ScanResult, Profile } from './src/types';
 import { DEFAULT_ALLERGENS } from './src/constants';
-import { getToken, clearToken, allergensApi, historyApi, authApi } from './src/services/api';
+import { getToken, clearToken, allergensApi, historyApi, authApi, ApiError } from './src/services/api';
 
 interface AuthUser { name: string; email: string; }
 
@@ -39,6 +39,10 @@ export default function App() {
   const [scanTab,         setScanTab]        = useState<'scan' | 'result'>('scan');
   const [isOnline,        setIsOnline]       = useState(true);
   const [syncError,       setSyncError]      = useState(false);
+  const [viewingHistory,  setViewingHistory] = useState(false);
+  // True when the user's saved allergens could not be loaded. The app is blocked
+  // while this is set: scanning against the defaults could miss their allergens.
+  const [loadFailed,      setLoadFailed]     = useState(false);
 
   // Pending allergen sync retry ref
   const pendingAllergenSync = useRef<Allergen[] | null>(null);
@@ -61,6 +65,25 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  // ── Load saved allergens and history ─────────────────────────────────────────
+  const loadUserData = async () => {
+    setAppReady(false);
+    try {
+      const savedAllergens = await allergensApi.get();
+      setAllergens(savedAllergens); // may be empty: never fall back to the defaults
+      setLoadFailed(false);
+      setHistory(await historyApi.get().catch(() => []));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await handleLogout(); // session expired
+      } else {
+        setLoadFailed(true);
+      }
+    } finally {
+      setAppReady(true);
+    }
+  };
+
   // ── Restore session on launch ────────────────────────────────────────────────
   useEffect(() => {
     (async () => {
@@ -68,23 +91,13 @@ export default function App() {
       if (!token) { setAppReady(true); return; }
       const stored = await AsyncStorage.getItem('as_user');
       if (stored) { try { setUser(JSON.parse(stored)); } catch {} }
-      try {
-        const [savedAllergens, savedHistory] = await Promise.all([allergensApi.get(), historyApi.get()]);
-        if (savedAllergens.length > 0) setAllergens(savedAllergens);
-        setHistory(savedHistory);
-      } catch {
-        await clearToken();
-        await AsyncStorage.removeItem('as_user');
-        setUser(null);
-      } finally {
-        setAppReady(true);
-      }
+      await loadUserData();
     })();
   }, []);
 
   // ── Sync allergens to server on change ──────────────────────────────────────
   useEffect(() => {
-    if (!user || isGuest || showOnboarding) return;
+    if (!user || isGuest || showOnboarding || loadFailed || !appReady) return;
     allergensApi.update(allergens)
       .then(() => {
         setSyncError(false);
@@ -102,19 +115,21 @@ export default function App() {
     await AsyncStorage.setItem('as_user', JSON.stringify(u));
     setUser(u);
     if (!hasOnboarded) { setShowOnboarding(true); setAppReady(true); return; }
-    try {
-      const [savedAllergens, savedHistory] = await Promise.all([allergensApi.get(), historyApi.get()]);
-      if (savedAllergens.length > 0) setAllergens(savedAllergens);
-      setHistory(savedHistory);
-    } catch {}
-    setAppReady(true);
+    await loadUserData();
   };
 
   const handleOnboardingComplete = async (profile: Profile) => {
     setAllergens(profile.allergens);
-    try {
-      await Promise.all([allergensApi.update(profile.allergens), authApi.onboard()]);
-    } catch {}
+    if (!isGuest) {
+      try {
+        await allergensApi.update(profile.allergens);
+        await authApi.onboard();
+      } catch {
+        // Keep the list and show the "not saved" banner so it can be retried.
+        pendingAllergenSync.current = profile.allergens;
+        setSyncError(true);
+      }
+    }
     setShowOnboarding(false);
   };
 
@@ -134,6 +149,7 @@ export default function App() {
     setHistory([]);
     setCurrentResult(null);
     setSyncError(false);
+    setLoadFailed(false);
     pendingAllergenSync.current = null;
   };
 
@@ -163,6 +179,7 @@ export default function App() {
       console.warn('[EatSurely] Failed to sync history item to server');
     });
     setCurrentResult(result);
+    setViewingHistory(false);
     setCurrentImageUri(imageUri);
     setScanTab('result');
     navigate('Scan');
@@ -170,6 +187,7 @@ export default function App() {
 
   const handleViewHistoryItem = (item: HistoryItem) => {
     setCurrentResult(item);
+    setViewingHistory(true);
     setCurrentImageUri(item.imageUrl);
     setScanTab('result');
     navigate('Scan');
@@ -189,6 +207,22 @@ export default function App() {
   }
 
   if (!user && !isGuest) return <LoginScreen onAuth={handleAuth} onGuest={handleGuest} />;
+  if (loadFailed) {
+    return (
+      <View style={[styles.loading, { padding: 32 }]}>
+        <Text style={styles.blockedTitle}>Couldn't load your allergens</Text>
+        <Text style={styles.blockedText}>
+          Scanning is off until your saved list loads, so nothing gets missed. Check your connection and try again.
+        </Text>
+        <TouchableOpacity style={styles.blockedBtn} onPress={loadUserData}>
+          <Text style={styles.syncRetryText}>Try Again</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={handleLogout}>
+          <Text style={styles.blockedText}>Log out</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
   if (showOnboarding) return <OnboardingScreen onComplete={handleOnboardingComplete} />;
 
   return (
@@ -253,7 +287,7 @@ export default function App() {
         <Tab.Screen name="Scan" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>📷</Text> }}>
           {() =>
             scanTab === 'result' && currentResult
-              ? <ResultScreen result={currentResult} allergens={allergens} imageUri={currentImageUri} onScanAgain={() => { setCurrentResult(null); setCurrentImageUri(undefined); setScanTab('scan'); }} />
+              ? <ResultScreen result={currentResult} allergens={allergens} imageUri={currentImageUri} fromHistory={viewingHistory} onScanAgain={() => { setCurrentResult(null); setCurrentImageUri(undefined); setScanTab('scan'); }} />
               : <ScanScreen allergens={allergens} onResult={handleResult} isOnline={isOnline} />
           }
         </Tab.Screen>
@@ -262,6 +296,7 @@ export default function App() {
           {() => (
             <HistoryScreen
               history={history}
+              allergens={allergens}
               onViewItem={handleViewHistoryItem}
               onClearHistory={handleClearHistory}
               onStartScan={() => { setScanTab('scan'); }}
@@ -287,6 +322,9 @@ export default function App() {
 
 const styles = StyleSheet.create({
   loading:          { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  blockedTitle:     { fontSize: 20, fontWeight: '800', color: '#111827', marginBottom: 8, textAlign: 'center' },
+  blockedText:      { fontSize: 14, color: '#6B7280', textAlign: 'center', lineHeight: 20 },
+  blockedBtn:       { backgroundColor: '#6D28D9', borderRadius: 14, paddingVertical: 14, paddingRight: 36, paddingLeft: 24, marginVertical: 20 },
   offlineBanner:    { backgroundColor: '#1e293b', paddingVertical: 8, paddingHorizontal: 16, alignItems: 'center' },
   offlineText:      { color: '#94a3b8', fontSize: 13, fontWeight: '600' },
   syncErrorBanner:  { backgroundColor: '#7c2d12', paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

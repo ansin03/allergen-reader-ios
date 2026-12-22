@@ -9,6 +9,11 @@ export async function getToken()          { return SecureStore.getItemAsync(TOKE
 export async function setToken(t: string) { return SecureStore.setItemAsync(TOKEN_KEY, t); }
 export async function clearToken()        { return SecureStore.deleteItemAsync(TOKEN_KEY); }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 // ── Base fetch wrapper ─────────────────────────────────────────────────────────
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = await getToken();
@@ -21,7 +26,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as any).error || 'Request failed');
+  if (!res.ok) throw new ApiError((data as any).error || 'Request failed', res.status);
   return data as T;
 }
 

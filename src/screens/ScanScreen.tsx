@@ -66,9 +66,11 @@ export default function ScanScreen({ allergens, onResult, isOnline = true }: Pro
           incomplete: 'The ingredient list appears cut off. Please retake to capture the full list.',
           not_found:  'No ingredient list found. Please photograph the back or side of the packaging where ingredients are listed.',
         };
-        const msg = messages[result.imageIssue ?? 'not_found'] ?? messages['not_found'];
+        const msg = result.unverified
+          ? 'Something on this label was flagged, but we could not match it to your allergens. Do not treat this product as safe. Read the label yourself, or try another photo.'
+          : messages[result.imageIssue ?? 'not_found'] ?? messages['not_found'];
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        Alert.alert('Cannot Read Label', msg, [{ text: 'Retake', onPress: () => {} }]);
+        Alert.alert(result.unverified ? 'Could Not Confirm This Is Safe' : 'Cannot Read Label', msg, [{ text: 'Retake', onPress: () => {} }]);
         return;
       }
       onResult(result, uri);

@@ -38,6 +38,8 @@ export interface ScanResult {
   translation?: string;
   ingredientsVisible?: boolean;
   imageIssue?: 'blurry' | 'incomplete' | 'not_found' | null;
+  /** Set by the server when it flagged something it could not match. */
+  unverified?: boolean;
   safetyRating: 'safe' | 'warning' | 'danger' | 'unknown';
   nutritionalInfo?: NutritionalInfo;
   timestamp: number;

@@ -3,7 +3,8 @@ import {
   View, Text, ScrollView, StyleSheet, Image, Alert,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { HistoryItem } from '../types';
+import { Allergen, HistoryItem } from '../types';
+import { getVerdict } from '../services/verdict';
 import PressRing from '../components/PressRing';
 import FadeIn from '../components/FadeIn';
 
@@ -15,6 +16,7 @@ const BORDER = '#E5E7EB';
 
 interface Props {
   history: HistoryItem[];
+  allergens: Allergen[];
   onViewItem: (item: HistoryItem) => void;
   onClearHistory: () => void;
   onStartScan: () => void;
@@ -55,11 +57,12 @@ function formatDate(ts: number) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-export default function HistoryScreen({ history, onViewItem, onClearHistory, onStartScan }: Props) {
+export default function HistoryScreen({ history, allergens, onViewItem, onClearHistory, onStartScan }: Props) {
   const navigation = useNavigation<any>();
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
 
-  const filtered = activeFilter === 'all' ? history : history.filter(h => h.safetyRating === activeFilter);
+  const rated = history.map(item => ({ item, verdict: getVerdict(item, allergens) }));
+  const filtered = activeFilter === 'all' ? rated : rated.filter(r => r.verdict.rating === activeFilter);
 
   const confirmClear = () => {
     Alert.alert('Clear History', 'This will delete all scan history. Are you sure?', [
@@ -87,7 +90,7 @@ export default function HistoryScreen({ history, onViewItem, onClearHistory, onS
               style={[styles.filterBtn, activeFilter === f.id && { backgroundColor: FILTER_COLORS[f.id] }]}>
               <Text style={[styles.filterText, activeFilter === f.id && styles.filterTextActive]}>
                 {f.label}
-                {f.id !== 'all' && ` (${history.filter(h => h.safetyRating === f.id).length})`}
+                {f.id !== 'all' && ` (${rated.filter(r => r.verdict.rating === f.id).length})`}
               </Text>
             </PressRing>
           ))}
@@ -112,11 +115,9 @@ export default function HistoryScreen({ history, onViewItem, onClearHistory, onS
       )}
 
       <ScrollView contentContainerStyle={styles.list}>
-        {filtered.map((item, i) => {
-          const safetyRating = item.safetyRating in RATING_BADGE ? item.safetyRating : 'unknown';
-          const badge = RATING_BADGE[safetyRating];
-          const detectedAllergens = Array.isArray(item.detectedAllergens) ? item.detectedAllergens : [];
-          const count = detectedAllergens.length;
+        {filtered.map(({ item, verdict }, i) => {
+          const badge = RATING_BADGE[verdict.rating];
+          const count = verdict.detected.length;
           return (
             // Cascade the rows in, but cap the delay so long histories aren't slow to appear.
             <FadeIn key={item.id} delay={Math.min(i * 45, 400)}>
@@ -130,7 +131,7 @@ export default function HistoryScreen({ history, onViewItem, onClearHistory, onS
                     <Text style={[styles.badgeText, { color: badge.color }]}>{badge.label}</Text>
                   </View>
                   <Text style={styles.itemName} numberOfLines={1}>
-                    {item.productName || (count > 0 ? `${count} allergen${count !== 1 ? 's' : ''} found` : 'No allergens detected')}
+                    {item.productName || (count > 0 ? `${count} allergen${count !== 1 ? 's' : ''} found` : verdict.rating === 'safe' ? 'No allergens detected' : 'Unnamed product')}
                   </Text>
                   <Text style={styles.itemDate}>{formatDate(item.timestamp ?? Date.now())}</Text>
                 </View>

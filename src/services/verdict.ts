@@ -1,0 +1,97 @@
+import type { Allergen, AllergenSeverity, DetectedAllergen, ScanResult, TraceAllergen } from '../types';
+
+const CLIENT_SYNONYMS: Record<string, string[]> = {
+  'peanuts':   ['peanut', 'peanut flour', 'peanut butter', 'peanut oil', 'peanut protein', 'groundnut', 'groundnuts', 'ground nut', 'arachis oil', 'monkey nuts', 'mixed nuts'],
+  'dairy':     ['milk', 'whey', 'casein', 'caseinate', 'lactose', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'lactalbumin', 'lactoglobulin', 'ghee', 'kefir', 'milk protein', 'whey protein', 'milk solids', 'milk powder', 'buttermilk'],
+  'gluten':    ['wheat', 'barley', 'rye', 'oats', 'spelt', 'semolina', 'malt', 'triticale', 'durum', 'farro', 'kamut', 'seitan', 'bulgur', 'couscous'],
+  'eggs':      ['egg', 'albumin', 'albumen', 'mayonnaise', 'meringue', 'ovalbumin', 'lysozyme'],
+  'soy':       ['soya', 'soybean', 'soy protein', 'soy flour', 'soy milk', 'tofu', 'tempeh', 'miso', 'edamame', 'tamari', 'shoyu', 'soy lecithin', 'tvp'],
+  'tree nuts': ['almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'coconut', 'praline', 'marzipan'],
+  'shellfish': ['crustacean', 'crustaceans', 'shrimp', 'prawn', 'crab', 'lobster', 'crayfish', 'scampi', 'krill'],
+  'fish':      ['cod', 'salmon', 'tuna', 'halibut', 'anchovy', 'sardine', 'mackerel', 'herring', 'trout', 'haddock', 'tilapia', 'pollock', 'fish sauce', 'surimi'],
+  'sesame':    ['sesame', 'tahini', 'sesame oil', 'sesame seed', 'gingelly', 'til'],
+  'mustard':   ['mustard', 'mustard seed', 'mustard powder', 'mustard oil'],
+  'celery':    ['celery', 'celeriac', 'celery seed', 'celery salt'],
+  'lupin':     ['lupin', 'lupine', 'lupin flour', 'lupin bean'],
+  'sulphites': ['sulphite', 'sulfite', 'sulfites', 'sulphur dioxide', 'sulfur dioxide', 'sodium sulphite', 'sodium sulfite', 'sodium metabisulphite', 'sodium metabisulfite', 'e220', 'e221', 'e222', 'e223', 'e224'],
+  'molluscs':  ['mollusc', 'mollusk', 'mollusks', 'squid', 'octopus', 'clam', 'oyster', 'mussel', 'scallop', 'abalone', 'cuttlefish'],
+};
+
+function matchesWholeWord(ingredientText: string, allergenName: string): boolean {
+  const escaped = allergenName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?<![a-zA-Z])${escaped}(?![a-zA-Z])`, 'i');
+  return regex.test(ingredientText);
+}
+
+function ingredientMatchesAllergen(ingredient: string, allergenName: string): boolean {
+  const key = allergenName.toLowerCase();
+  if (matchesWholeWord(ingredient, key)) return true;
+  const root = key.replace(/s$/, '');
+  if (root.length >= 3 && matchesWholeWord(ingredient, root)) return true;
+  return (CLIENT_SYNONYMS[key] ?? []).some(s => matchesWholeWord(ingredient, s));
+}
+
+const RANK: Record<AllergenSeverity, number> = { mild: 0, intolerance: 1, fatal: 2 };
+
+/** The most serious severity among these names, counting only allergens that are switched on. */
+export function highestSeverity(names: string[], allergens: Allergen[]): AllergenSeverity {
+  const wanted = names.map(n => n.toLowerCase());
+  return allergens
+    .filter(a => a.enabled && wanted.includes(a.name.toLowerCase()))
+    .reduce<AllergenSeverity>((top, a) => (RANK[a.severity] > RANK[top] ? a.severity : top), 'mild');
+}
+
+export interface Verdict {
+  rating: 'safe' | 'warning' | 'danger' | 'unknown';
+  /** True when something was flagged that we could not match, so "safe" can't be trusted. */
+  unverified: boolean;
+  detected: DetectedAllergen[];
+  traces: TraceAllergen[];
+}
+
+/**
+ * The single source of truth for what a scan means for the current allergen
+ * list. Result, Home and History all use this, so they can't disagree.
+ */
+export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
+  const enabled = allergens.filter(a => a.enabled);
+  const enabledNames = enabled.map(a => a.name.toLowerCase());
+  const listedNames = allergens.map(a => a.name.toLowerCase());
+  // Older saved scans can be missing these fields.
+  const ingredients = result.ingredients ?? [];
+  const aiDetected = Array.isArray(result.detectedAllergens) ? result.detectedAllergens : [];
+  const aiTraces = Array.isArray(result.traceAllergens) ? result.traceAllergens : [];
+
+  const detected = aiDetected.filter(d => d.matchedAllergens.some(m => enabledNames.includes(m.toLowerCase())));
+  const traces = aiTraces.filter(t => t.allergens.some(a => enabledNames.includes(a.toLowerCase())));
+
+  // Second check: look for allergens in the ingredient text that the AI missed.
+  const caught = new Set(detected.map(d => d.ingredient.toLowerCase()));
+  for (const allergen of enabled) {
+    for (const ingredient of ingredients) {
+      const key = ingredient.toLowerCase();
+      if (!caught.has(key) && ingredientMatchesAllergen(ingredient, allergen.name)) {
+        detected.push({ ingredient, matchedAllergens: [allergen.name], explanation: `Contains "${allergen.name}" (detected by ingredient scan)` });
+        caught.add(key);
+      }
+    }
+  }
+
+  const verdict = (rating: Verdict['rating'], unverified = false): Verdict => ({ rating, unverified, detected, traces });
+
+  if (result.ingredientsVisible === false) return verdict('unknown', result.unverified === true);
+  if (detected.length > 0) return verdict('danger');
+  if (traces.some(t => highestSeverity(t.allergens, allergens) === 'fatal')) return verdict('danger');
+  if (traces.length > 0) return verdict('warning');
+  if (ingredients.length === 0) return verdict('unknown');
+
+  // Nothing matched, but the AI flagged the product. That is only fine if every
+  // flag is for an allergen the user has on their list and has switched off.
+  // With nothing switched on, the user was already warned before scanning.
+  const flagged = [...aiDetected.map(d => d.matchedAllergens), ...aiTraces.map(t => t.allergens)];
+  const allSwitchedOff = flagged.length > 0
+    && flagged.every(names => names.length > 0 && names.every(n => listedNames.includes(n.toLowerCase())));
+  if (enabled.length > 0 && result.safetyRating !== 'safe' && !allSwitchedOff) return verdict('unknown', true);
+
+  return verdict('safe');
+}
