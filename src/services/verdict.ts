@@ -23,8 +23,15 @@ function matchesWholeWord(ingredientText: string, allergenName: string): boolean
   return regex.test(ingredientText);
 }
 
+// Contain a dairy word but are not dairy.
+const NOT_DAIRY = /\b(?:cocoa|cacao|shea|peanut|almond|cashew|nut|seed|apple) butter\b|\b(?:coconut|almond|oat|rice|soy|soya|cashew|hemp) (?:milk|cream|yogurt|yoghurt)\b|\bcream of tartar\b/gi;
+// "nuts" on its own, not "tree nuts", "pine nuts" or "nut-free".
+const PLAIN_NUTS = /(?<![a-z])(?<!(?:tree|pine|brazil|ground|monkey|beer|hickory|macadamia|shea|tiger)[ -])nuts?(?![a-z]|[ -]free)/i;
+
 function ingredientMatchesAllergen(ingredient: string, allergenName: string): boolean {
   const key = allergenName.toLowerCase();
+  if (key === 'dairy') ingredient = ingredient.replace(NOT_DAIRY, ' ');
+  if ((key === 'peanuts' || key === 'tree nuts') && PLAIN_NUTS.test(ingredient)) return true;
   if (matchesWholeWord(ingredient, key)) return true;
   const root = key.replace(/s$/, '');
   if (root.length >= 3 && matchesWholeWord(ingredient, root)) return true;
@@ -59,21 +66,22 @@ export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
   const listedNames = allergens.map(a => a.name.toLowerCase());
   // Older saved scans can be missing these fields.
   const ingredients = result.ingredients ?? [];
-  const aiDetected = Array.isArray(result.detectedAllergens) ? result.detectedAllergens : [];
-  const aiTraces = Array.isArray(result.traceAllergens) ? result.traceAllergens : [];
+  const aiDetected = (Array.isArray(result.detectedAllergens) ? result.detectedAllergens : [])
+    .map(d => ({ ...d, ingredient: d.ingredient ?? '', matchedAllergens: d.matchedAllergens ?? [] }));
+  const aiTraces = (Array.isArray(result.traceAllergens) ? result.traceAllergens : [])
+    .map(t => ({ ...t, allergens: t.allergens ?? [] }));
 
   const detected = aiDetected.filter(d => d.matchedAllergens.some(m => enabledNames.includes(m.toLowerCase())));
   const traces = aiTraces.filter(t => t.allergens.some(a => enabledNames.includes(a.toLowerCase())));
 
   // Second check: look for allergens in the ingredient text that the AI missed.
-  const caught = new Set(detected.map(d => d.ingredient.toLowerCase()));
-  for (const allergen of enabled) {
-    for (const ingredient of ingredients) {
-      const key = ingredient.toLowerCase();
-      if (!caught.has(key) && ingredientMatchesAllergen(ingredient, allergen.name)) {
-        detected.push({ ingredient, matchedAllergens: [allergen.name], explanation: `Contains "${allergen.name}" (detected by ingredient scan)` });
-        caught.add(key);
-      }
+  // One ingredient can hold several allergens, so each allergen is checked.
+  for (const ingredient of ingredients) {
+    const key = ingredient.toLowerCase();
+    const known = detected.filter(d => d.ingredient.toLowerCase() === key).flatMap(d => d.matchedAllergens.map(m => m.toLowerCase()));
+    const missed = enabled.map(a => a.name).filter(n => !known.includes(n.toLowerCase()) && ingredientMatchesAllergen(ingredient, n));
+    if (missed.length > 0) {
+      detected.push({ ingredient, matchedAllergens: missed, explanation: `Contains ${missed.join(', ')} (detected by ingredient scan)` });
     }
   }
 

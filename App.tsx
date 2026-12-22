@@ -47,20 +47,37 @@ export default function App() {
   // Pending allergen sync retry ref
   const pendingAllergenSync = useRef<Allergen[] | null>(null);
 
+  const syncing = useRef(false);
+
+  // Saves one list at a time and always finishes with the newest, so quick
+  // changes can't reach the server out of order. Resolves to false on failure.
+  const syncAllergens = async (list: Allergen[]): Promise<boolean> => {
+    pendingAllergenSync.current = list;
+    if (syncing.current) return true;
+    syncing.current = true;
+    try {
+      while (pendingAllergenSync.current) {
+        const next: Allergen[] = pendingAllergenSync.current;
+        await allergensApi.update(next);
+        if (pendingAllergenSync.current === next) pendingAllergenSync.current = null;
+      }
+      setSyncError(false);
+      return true;
+    } catch {
+      if (pendingAllergenSync.current) setSyncError(true); // null means the user logged out meanwhile
+      return false;
+    } finally {
+      syncing.current = false;
+    }
+  };
+
   // ── Offline detection ────────────────────────────────────────────────────────
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener(state => {
-      const online = !!state.isConnected && !!state.isInternetReachable;
+      // isInternetReachable is null until the first check finishes: that is "unknown", not "offline".
+      const online = !!state.isConnected && state.isInternetReachable !== false;
       setIsOnline(online);
-      // When coming back online, retry pending allergen sync
-      if (online && pendingAllergenSync.current) {
-        allergensApi.update(pendingAllergenSync.current)
-          .then(() => {
-            pendingAllergenSync.current = null;
-            setSyncError(false);
-          })
-          .catch(() => {}); // still offline or failed — keep pending
-      }
+      if (online && pendingAllergenSync.current) syncAllergens(pendingAllergenSync.current);
     });
     return unsubscribe;
   }, []);
@@ -98,16 +115,7 @@ export default function App() {
   // ── Sync allergens to server on change ──────────────────────────────────────
   useEffect(() => {
     if (!user || isGuest || showOnboarding || loadFailed || !appReady) return;
-    allergensApi.update(allergens)
-      .then(() => {
-        setSyncError(false);
-        pendingAllergenSync.current = null;
-      })
-      .catch(() => {
-        // Store for retry when back online
-        pendingAllergenSync.current = allergens;
-        setSyncError(true);
-      });
+    syncAllergens(allergens);
   }, [allergens]);
 
   const handleAuth = async (name: string, email: string, hasOnboarded: boolean) => {
@@ -174,7 +182,7 @@ export default function App() {
   const handleResult = (result: ScanResult, imageUri?: string) => {
     const item: HistoryItem = { ...result, id: Date.now().toString(), profileId: 'default', imageUrl: imageUri };
     setHistory(prev => [item, ...prev].slice(0, 50));
-    historyApi.add(item).catch(() => {
+    if (!isGuest) historyApi.add(item).catch(() => {
       // History item saved locally; server sync failed silently — not critical
       console.warn('[EatSurely] Failed to sync history item to server');
     });
@@ -239,11 +247,9 @@ export default function App() {
       {isOnline && syncError && (
         <View style={styles.syncErrorBanner}>
           <Text style={styles.syncErrorText}>Allergen changes not saved to server</Text>
-          <TouchableOpacity onPress={() => {
-            if (pendingAllergenSync.current) {
-              allergensApi.update(pendingAllergenSync.current)
-                .then(() => { setSyncError(false); pendingAllergenSync.current = null; })
-                .catch(() => Alert.alert('Sync Failed', 'Could not save allergen changes. Check your connection and try again.'));
+          <TouchableOpacity onPress={async () => {
+            if (pendingAllergenSync.current && !await syncAllergens(pendingAllergenSync.current)) {
+              Alert.alert('Sync Failed', 'Could not save allergen changes. Check your connection and try again.');
             }
           }}>
             <Text style={styles.syncRetryText}>Retry</Text>

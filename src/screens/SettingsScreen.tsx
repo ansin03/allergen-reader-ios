@@ -102,7 +102,7 @@ export default function SettingsScreen({ allergens, onToggle, onAdd, onRemove, o
       <View style={styles.addSection}>
         <Text style={styles.addTitle}>Add Allergen</Text>
         <TextInput style={styles.input} placeholder="Allergen name" value={newName}
-          onChangeText={setNewName} placeholderTextColor={MUTED} />
+          onChangeText={setNewName} maxLength={100} placeholderTextColor={MUTED} />
         <View style={styles.severityRow}>
           {(['fatal', 'intolerance', 'mild'] as AllergenSeverity[]).map(s => (
             <PressRing key={s} borderRadius={10} containerStyle={styles.flexOne}

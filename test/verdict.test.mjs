@@ -29,6 +29,28 @@ for (const [name, over, list, rating, unverified = false] of [
   assert.equal(v.unverified, unverified);
 });
 
+const rate = (over, list) => getVerdict(scan(over), list);
+test('every allergen in one ingredient is reported', () => {
+  const both = [A('Dairy', 'mild'), A('Peanuts')];
+  assert.deepEqual(rate({ ingredients: ['chocolate (milk, peanuts)'] }, both).detected[0].matchedAllergens, ['Dairy', 'Peanuts']);
+  const v = rate(found('filling (milk, peanuts)', 'Dairy'), both);
+  assert.deepEqual(v.detected.flatMap(d => d.matchedAllergens), ['Dairy', 'Peanuts']);
+});
+test('plain "nuts" counts for peanuts and tree nuts', () => {
+  assert.equal(rate({ ingredients: ['nuts'] }, [A('Tree Nuts')]).rating, 'danger');
+  assert.equal(rate({ ingredients: ['mixed nuts'] }, peanuts).rating, 'danger');
+  assert.equal(rate({ ingredients: ['tree nuts'] }, peanuts).rating, 'safe');
+});
+test('cocoa butter and coconut milk are not dairy, but added milk still is', () => {
+  const dairy = [A('Dairy')];
+  assert.equal(rate({ ingredients: ['cocoa butter', 'coconut milk', 'peanut butter'] }, dairy).rating, 'safe');
+  assert.equal(rate({ ingredients: ['cocoa butter (milk)'] }, dairy).rating, 'danger');
+  assert.equal(rate({ ingredients: ['butter'] }, dairy).rating, 'danger');
+});
+test('a damaged saved scan does not crash', () => {
+  assert.doesNotThrow(() => rate({ detectedAllergens: [{ }], traceAllergens: [{ }], ingredients: null }, peanuts));
+});
+
 test('severity tag uses the most serious match', () => {
   assert.equal(highestSeverity(['Dairy', 'Peanuts'], [A('Dairy', 'mild'), A('Peanuts')]), 'fatal');
 });
