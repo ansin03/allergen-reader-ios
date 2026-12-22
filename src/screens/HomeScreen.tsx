@@ -3,7 +3,7 @@ import { View, Text, ScrollView, StyleSheet, Image, Modal } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import { Allergen, HistoryItem } from '../types';
-import { getVerdict } from '../services/verdict';
+import { getVerdictCached } from '../services/verdict';
 import { SEVERITY_CONFIG } from '../constants';
 import PressRing from '../components/PressRing';
 import FadeIn from '../components/FadeIn';
@@ -46,7 +46,7 @@ export default function HomeScreen({ history, allergens, userName, onStartScan, 
   const navigation = useNavigation<any>();
   const active = allergens.filter(a => a.enabled);
   const recent = history[0];
-  const recentVerdict = recent ? getVerdict(recent, allergens) : null;
+  const recentVerdict = recent ? getVerdictCached(recent, allergens) : null;
   const [showAbout, setShowAbout] = useState(false);
 
   return (

@@ -115,6 +115,9 @@ export default function ResultScreen({ result, allergens, imageUri, onScanAgain 
           <Text style={styles.verdictEmoji}>{cfg.emoji}</Text>
           <Text style={styles.verdictLabel}>{cfg.label}</Text>
           <Text style={styles.verdictCaption}>{cfg.caption}</Text>
+          {result.hasUnmatchedFlags && (
+            <Text style={styles.verdictCaption}>Something else on this label was flagged that we could not identify. Read the label yourself.</Text>
+          )}
           {rating === 'warning' && notChecked.length > 0 && (
             <Text style={styles.verdictCaption}>This scan did not check for {notChecked.join(', ')}. Scan the label again.</Text>
           )}

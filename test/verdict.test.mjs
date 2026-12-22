@@ -28,6 +28,7 @@ for (const [name, over, list, rating, reason] of [
   ['added after the scan, but the text shows it', { ingredients: ['tahini'] }, [A('Sesame')], 'danger'],
   ['list cut off, AI says safe', { imageIssue: 'incomplete' }, peanuts, 'unknown', 'unreadable'],
   ['only in the translation', { translation: 'Sugar, peanuts' }, peanuts, 'danger'],
+  ['matched allergen switched off, another flag never matched', { ...found('lait', 'Dairy'), hasUnmatchedFlags: true }, [A('Peanuts'), A('Dairy', 'mild', false)], 'unknown', 'unverified'],
   ['flag for an allergen since removed', { ...found('leche', 'Dairy') }, peanuts, 'safe'],
 ]) test(name, () => {
   const v = getVerdict(scan(over), list);

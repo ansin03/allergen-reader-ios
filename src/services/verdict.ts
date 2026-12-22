@@ -21,6 +21,16 @@ export interface Verdict {
   traces: TraceAllergen[];
 }
 
+/** getVerdict, remembered per scan until the allergen list changes. For screens that rate many scans. */
+const remembered = new WeakMap<ScanResult, { allergens: Allergen[]; verdict: Verdict }>();
+export function getVerdictCached(result: ScanResult, allergens: Allergen[]): Verdict {
+  const hit = remembered.get(result);
+  if (hit && hit.allergens === allergens) return hit.verdict;
+  const verdict = getVerdict(result, allergens);
+  remembered.set(result, { allergens, verdict });
+  return verdict;
+}
+
 /**
  * The single source of truth for what a scan means for the current allergen
  * list. Result, Home and History all use this, so they can't disagree.
@@ -69,7 +79,7 @@ export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
   const accountedFor = [...lower(allergens.map(a => a.name)), ...(checked ?? [])];
   const allSwitchedOff = flags.length > 0 && flags.every(names =>
     names.length > 0 && names.every(n => accountedFor.includes(n.toLowerCase()) && resolveTerm(n, enabled).length === 0));
-  if (result.safetyRating !== 'safe' && !allSwitchedOff) return verdict('unknown', 'unverified');
+  if (result.hasUnmatchedFlags || (result.safetyRating !== 'safe' && !allSwitchedOff)) return verdict('unknown', 'unverified');
   if (notChecked.length > 0) return verdict('unknown', 'notChecked');
   return verdict('safe');
 }

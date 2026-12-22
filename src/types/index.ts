@@ -40,6 +40,8 @@ export interface ScanResult {
   imageIssue?: 'blurry' | 'incomplete' | 'not_found' | null;
   /** The allergens this scan looked for. Missing on older scans. */
   checkedAllergens?: string[];
+  /** The AI flagged something else too, which could not be matched to the list. */
+  hasUnmatchedFlags?: boolean;
   /** Set by the server when it flagged something it could not match. */
   unverified?: boolean;
   safetyRating: 'safe' | 'warning' | 'danger' | 'unknown';

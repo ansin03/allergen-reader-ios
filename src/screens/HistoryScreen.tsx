@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Allergen, HistoryItem } from '../types';
-import { getVerdict } from '../services/verdict';
+import { getVerdictCached } from '../services/verdict';
 import PressRing from '../components/PressRing';
 import FadeIn from '../components/FadeIn';
 
@@ -62,7 +62,7 @@ export default function HistoryScreen({ history, allergens, onViewItem, onClearH
   const navigation = useNavigation<any>();
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
 
-  const rated = history.map(item => ({ item, verdict: getVerdict(item, allergens) }));
+  const rated = history.map(item => ({ item, verdict: getVerdictCached(item, allergens) }));
   const filtered = activeFilter === 'all' ? rated : rated.filter(r => r.verdict.rating === activeFilter);
 
   const confirmClear = () => {
