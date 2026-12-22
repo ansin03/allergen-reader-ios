@@ -38,6 +38,8 @@ export interface ScanResult {
   translation?: string;
   ingredientsVisible?: boolean;
   imageIssue?: 'blurry' | 'incomplete' | 'not_found' | null;
+  /** The allergens this scan looked for. Missing on older scans. */
+  checkedAllergens?: string[];
   /** Set by the server when it flagged something it could not match. */
   unverified?: boolean;
   safetyRating: 'safe' | 'warning' | 'danger' | 'unknown';

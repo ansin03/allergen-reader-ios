@@ -37,7 +37,6 @@ interface Props {
   result: ScanResult;
   allergens: Allergen[];
   imageUri?: string;
-  fromHistory?: boolean;
   onScanAgain: () => void;
 }
 
@@ -48,8 +47,8 @@ const RATING_CONFIG = {
   unknown: { bg: '#F9FAFB', border: BORDER,    text: GRAY,      label: 'Ingredients Not Found',   emoji: '🔍', gradient: 'neutral' as const, caption: 'The ingredient list could not be read from this photo.' },
 };
 
-export default function ResultScreen({ result, allergens, imageUri, fromHistory, onScanAgain }: Props) {
-  const { rating, unverified, detected: allDetected, traces: filteredTrace } = getVerdict(result, allergens);
+export default function ResultScreen({ result, allergens, imageUri, onScanAgain }: Props) {
+  const { rating, reason, notChecked, detected: allDetected, traces: filteredTrace } = getVerdict(result, allergens);
   const cfg = RATING_CONFIG[rating];
 
   // Spring the verdict card in. Declared before the early return below so the
@@ -77,9 +76,10 @@ export default function ResultScreen({ result, allergens, imageUri, fromHistory,
       blurry:     { emoji: '📷', title: 'Photo Too Blurry', text: 'The image is not clear enough to safely read the ingredient list. Please retake a sharp, in-focus photo.' },
       incomplete: { emoji: '✂️', title: 'Ingredient List Cut Off', text: 'The ingredient list appears to be cut off or partially visible. Please retake to capture the full list.' },
       unverified: { emoji: '⚠️', title: 'Could Not Confirm This Is Safe', text: 'Something on this label was flagged, but we could not match it to your allergens. Do not treat this product as safe. Read the label yourself, or try another photo.' },
+      notChecked: { emoji: '🔄', title: 'Scan This Again', text: result.checkedAllergens ? `This scan did not check for ${notChecked.join(', ')}. Your list has changed since, so scan the label again.` : 'This is an older scan, and we can\'t tell which allergens it checked for. Scan the label again to be sure.' },
       not_found:  { emoji: '🔍', title: 'No Ingredient List Found', text: 'The photo doesn\'t show an ingredient list. Please scan the back or side of the packaging where ingredients are listed.' },
     };
-    const issue = unverified ? 'unverified' : result.imageIssue ?? 'not_found';
+    const issue = reason === 'unverified' || reason === 'notChecked' ? reason : result.imageIssue ?? 'not_found';
     const uc = unknownConfig[issue] ?? unknownConfig['not_found'];
     return (
       <View style={styles.unknownContainer}>
@@ -115,8 +115,8 @@ export default function ResultScreen({ result, allergens, imageUri, fromHistory,
           <Text style={styles.verdictEmoji}>{cfg.emoji}</Text>
           <Text style={styles.verdictLabel}>{cfg.label}</Text>
           <Text style={styles.verdictCaption}>{cfg.caption}</Text>
-          {fromHistory && rating !== 'danger' && (
-            <Text style={styles.verdictCaption}>This is a past scan. If you have added or switched on allergens since, scan the label again.</Text>
+          {rating === 'warning' && notChecked.length > 0 && (
+            <Text style={styles.verdictCaption}>This scan did not check for {notChecked.join(', ')}. Scan the label again.</Text>
           )}
 
           {/* Counts of what was actually found — no invented "safety score". */}

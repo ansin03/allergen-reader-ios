@@ -42,6 +42,7 @@ const RATING_BADGE: Record<string, { label: string; bg: string; color: string }>
   safe:    { label: '✓ Safe',    bg: '#d1fae5', color: '#065f46' },
   warning: { label: '⚡ Caution', bg: '#fef3c7', color: '#92400e' },
   danger:  { label: '⚠ Danger',  bg: '#fee2e2', color: '#991b1b' },
+  rescan:  { label: '🔄 Scan again', bg: '#EDE9FE', color: '#5B21B6' },
   unknown: { label: '🔍 Unknown', bg: '#F9FAFB', color: GRAY },
 };
 
@@ -116,7 +117,7 @@ export default function HistoryScreen({ history, allergens, onViewItem, onClearH
 
       <ScrollView contentContainerStyle={styles.list}>
         {filtered.map(({ item, verdict }, i) => {
-          const badge = RATING_BADGE[verdict.rating];
+          const badge = RATING_BADGE[verdict.reason === 'notChecked' ? 'rescan' : verdict.rating];
           const count = verdict.detected.length;
           return (
             // Cascade the rows in, but cap the delay so long histories aren't slow to appear.
