@@ -91,12 +91,20 @@ export default function App() {
     if (syncing.current) return true;
     syncing.current = true;
     const mine = session.current;
+    let retries = 0;
     try {
       while (pendingAllergenSync.current) {
         const next: Allergen[] = pendingAllergenSync.current;
-        const merged = mergeLists(agreed.current, next, await allergensApi.get());
+        const theirs = await allergensApi.get();
+        const merged = mergeLists(agreed.current, next, theirs);
         if (session.current !== mine) return false;
-        await allergensApi.update(merged);
+        try {
+          await allergensApi.update(merged, theirs);
+        } catch (err) {
+          // Changed somewhere else in the last moment: fetch it and merge again.
+          if (err instanceof ApiError && err.status === 409 && session.current === mine && ++retries <= 5) continue;
+          throw err;
+        }
         if (session.current !== mine) return false;
         agreed.current = merged;
         if (pendingAllergenSync.current === next) {
