@@ -1,25 +1,26 @@
 import type { Allergen, AllergenSeverity, DetectedAllergen, ScanResult, TraceAllergen } from '../types';
 
 const CLIENT_SYNONYMS: Record<string, string[]> = {
-  'peanuts':   ['peanut', 'peanut flour', 'peanut butter', 'peanut oil', 'peanut protein', 'groundnut', 'groundnuts', 'ground nut', 'arachis oil', 'monkey nuts', 'mixed nuts'],
-  'dairy':     ['milk', 'whey', 'casein', 'caseinate', 'lactose', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'lactalbumin', 'lactoglobulin', 'ghee', 'kefir', 'milk protein', 'whey protein', 'milk solids', 'milk powder', 'buttermilk'],
-  'gluten':    ['wheat', 'barley', 'rye', 'oats', 'spelt', 'semolina', 'malt', 'triticale', 'durum', 'farro', 'kamut', 'seitan', 'bulgur', 'couscous'],
-  'eggs':      ['egg', 'albumin', 'albumen', 'mayonnaise', 'meringue', 'ovalbumin', 'lysozyme'],
-  'soy':       ['soya', 'soybean', 'soy protein', 'soy flour', 'soy milk', 'tofu', 'tempeh', 'miso', 'edamame', 'tamari', 'shoyu', 'soy lecithin', 'tvp'],
-  'tree nuts': ['almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'coconut', 'praline', 'marzipan'],
-  'shellfish': ['crustacean', 'crustaceans', 'shrimp', 'prawn', 'crab', 'lobster', 'crayfish', 'scampi', 'krill'],
-  'fish':      ['cod', 'salmon', 'tuna', 'halibut', 'anchovy', 'sardine', 'mackerel', 'herring', 'trout', 'haddock', 'tilapia', 'pollock', 'fish sauce', 'surimi'],
-  'sesame':    ['sesame', 'tahini', 'sesame oil', 'sesame seed', 'gingelly', 'til'],
+  'peanuts':   ['peanut', 'peanut flour', 'peanut butter', 'peanut oil', 'peanut protein', 'groundnut', 'groundnuts', 'ground nut', 'arachis oil', 'monkey nuts', 'mixed nuts', 'beer nuts'],
+  'dairy':     ['milk', 'whey', 'casein', 'caseinate', 'lactose', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'lactalbumin', 'lactoglobulin', 'ghee', 'kefir', 'milk protein', 'whey protein', 'milk solids', 'milk powder', 'buttermilk', 'butterfat', 'curds', 'lactulose', 'nougat', 'recaldent'],
+  'gluten':    ['wheat', 'barley', 'rye', 'oats', 'spelt', 'semolina', 'malt', 'triticale', 'durum', 'farro', 'kamut', 'seitan', 'bulgur', 'couscous', 'einkorn', 'emmer', 'oat flour', 'triticum', 'hordeum', 'secale', 'avena'],
+  'eggs':      ['egg', 'albumin', 'albumen', 'mayonnaise', 'meringue', 'ovalbumin', 'lysozyme', 'ovomucin', 'ovomucoid', 'ovovitellin', 'silici albuminate', 'livetin', 'vitellin', 'e1105'],
+  'soy':       ['soya', 'soybean', 'soy protein', 'soy flour', 'soy milk', 'tofu', 'tempeh', 'miso', 'edamame', 'tamari', 'shoyu', 'soy lecithin', 'tvp', 'textured vegetable protein', 'kinako', 'okara'],
+  'tree nuts': ['almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'coconut', 'praline', 'marzipan', 'hickory nut', 'beechnut', 'shea nut', 'gianduja', 'nougat'],
+  'shellfish': ['crustacean', 'crustaceans', 'shrimp', 'prawn', 'crab', 'lobster', 'crayfish', 'scampi', 'krill', 'langoustine', 'barnacle'],
+  'fish':      ['cod', 'salmon', 'tuna', 'halibut', 'anchovy', 'sardine', 'mackerel', 'herring', 'trout', 'haddock', 'tilapia', 'pollock', 'fish sauce', 'surimi', 'bass', 'flounder', 'anchovies', 'catfish', 'mahi', 'pike', 'perch', 'snapper', 'swordfish', 'worcestershire sauce', 'caesar dressing', 'bouillabaisse', 'imitation crab'],
+  'sesame':    ['sesame', 'tahini', 'sesame oil', 'sesame seed', 'gingelly', 'til', 'benne'],
   'mustard':   ['mustard', 'mustard seed', 'mustard powder', 'mustard oil'],
   'celery':    ['celery', 'celeriac', 'celery seed', 'celery salt'],
   'lupin':     ['lupin', 'lupine', 'lupin flour', 'lupin bean'],
-  'sulphites': ['sulphite', 'sulfite', 'sulfites', 'sulphur dioxide', 'sulfur dioxide', 'sodium sulphite', 'sodium sulfite', 'sodium metabisulphite', 'sodium metabisulfite', 'e220', 'e221', 'e222', 'e223', 'e224'],
-  'molluscs':  ['mollusc', 'mollusk', 'mollusks', 'squid', 'octopus', 'clam', 'oyster', 'mussel', 'scallop', 'abalone', 'cuttlefish'],
+  'sulphites': ['sulphite', 'sulfite', 'sulfites', 'sulphur dioxide', 'sulfur dioxide', 'sodium sulphite', 'sodium sulfite', 'sodium metabisulphite', 'sodium metabisulfite', 'e220', 'e221', 'e222', 'e223', 'e224', 'sodium bisulphite', 'sodium bisulfite', 'potassium bisulphite', 'potassium bisulfite', 'potassium metabisulphite', 'potassium metabisulfite', 'e225', 'e226', 'e227', 'e228'],
+  'molluscs':  ['mollusc', 'mollusk', 'mollusks', 'squid', 'octopus', 'clam', 'oyster', 'mussel', 'scallop', 'abalone', 'cuttlefish', 'snail', 'escargot', 'whelk', 'periwinkle'],
 };
 
 function matchesWholeWord(ingredientText: string, allergenName: string): boolean {
   const escaped = allergenName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(?<![a-zA-Z])${escaped}(?![a-zA-Z])`, 'i');
+  // Also accept the plural: "almond" has to match "almonds".
+  const regex = new RegExp(`(?<![a-zA-Z])${escaped}(?:e?s)?(?![a-zA-Z])`, 'i');
   return regex.test(ingredientText);
 }
 

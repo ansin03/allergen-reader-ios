@@ -51,6 +51,13 @@ test('a damaged saved scan does not crash', () => {
   assert.doesNotThrow(() => rate({ detectedAllergens: [{ }], traceAllergens: [{ }], ingredients: null }, peanuts));
 });
 
+test('plurals and less common words are caught', () => {
+  for (const [word, allergen] of [['soybeans', 'Soy'], ['almonds', 'Tree Nuts'], ['anchovies', 'Fish'], ['langoustine', 'Shellfish'], ['nougat', 'Tree Nuts']])
+    assert.equal(rate({ ingredients: [word] }, [A(allergen)]).rating, 'danger', word);
+  for (const word of ['eggplant', 'nutmeg', 'coconut water', 'buckwheat'])
+    assert.equal(rate({ ingredients: [word] }, [A('Eggs'), A('Peanuts'), A('Gluten')]).rating, 'safe', word);
+});
+
 test('severity tag uses the most serious match', () => {
   assert.equal(highestSeverity(['Dairy', 'Peanuts'], [A('Dairy', 'mild'), A('Peanuts')]), 'fatal');
 });
