@@ -73,6 +73,9 @@ export default function App() {
   // Setup is only reported as done once a list has reached the server.
   const owesOnboard = useRef(false);
   const scanNumber = useRef(0);
+  const warnedFull = useRef(false);
+  const allergensRef = useRef(allergens);
+  allergensRef.current = allergens;
 
   // Unsaved changes are kept on the phone too, so closing the app can't lose them.
   // Writes are queued to keep them in order.
@@ -102,11 +105,13 @@ export default function App() {
         if (merged.length > 100) {
           // Only possible when two phones both added some. Show everything so the person can choose what to remove.
           agreed.current = theirs;
-          pendingAllergenSync.current = merged;
-          storePending({ base: theirs, list: merged });
+          const all = mergeLists(next, pendingAllergenSync.current ?? next, merged); // with anything changed while waiting
+          pendingAllergenSync.current = all;
+          storePending({ base: theirs, list: all });
           setSyncError(true);
-          if (sameList(merged, next)) Alert.alert('List is full', 'Together with changes from your other phone you have more than 100 allergens. Remove some in Settings to save.');
-          else setAllergens(merged);
+          if (!warnedFull.current) Alert.alert('List is full', 'Together with changes from your other phone you have more than 100 allergens. Remove some in Settings to save.');
+          warnedFull.current = true;
+          if (!sameList(all, allergensRef.current)) setAllergens(all);
           return false;
         }
         try {
@@ -129,6 +134,7 @@ export default function App() {
       }
       storePending(null);
       setSyncError(false);
+      warnedFull.current = false;
       if (owesOnboard.current) {
         owesOnboard.current = false;
         authApi.onboard().catch(() => {}); // if this fails, the saved list still shows setup is done
