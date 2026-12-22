@@ -3,7 +3,7 @@ import { View, Text, ScrollView, StyleSheet, Image, Modal } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import { Allergen, HistoryItem } from '../types';
-import { getVerdict } from '../services/verdict';
+import { getVerdictCached } from '../services/verdict';
 import { SEVERITY_CONFIG } from '../constants';
 import PressRing from '../components/PressRing';
 import FadeIn from '../components/FadeIn';
@@ -38,6 +38,7 @@ const RATING_BADGE: Record<string, { label: string; bg: string; color: string }>
   safe:    { label: '✓ Safe',    bg: '#dcfce7', color: '#166534' },
   warning: { label: '⚡ Caution', bg: '#fef9c3', color: '#854d0e' },
   danger:  { label: '⚠ Danger',  bg: '#fee2e2', color: '#991b1b' },
+  none:    { label: 'Not checked', bg: '#F3F4F6', color: '#374151' },
   rescan:  { label: '🔄 Scan again', bg: '#EDE9FE', color: '#5B21B6' },
   unknown: { label: '🔍 Unknown', bg: SURFACE,   color: GRAY },
 };
@@ -46,7 +47,7 @@ export default function HomeScreen({ history, allergens, userName, onStartScan, 
   const navigation = useNavigation<any>();
   const active = allergens.filter(a => a.enabled);
   const recent = history[0];
-  const recentVerdict = recent ? getVerdict(recent, allergens) : null;
+  const recentVerdict = recent ? getVerdictCached(recent, allergens) : null;
   const [showAbout, setShowAbout] = useState(false);
 
   return (
@@ -193,9 +194,9 @@ export default function HomeScreen({ history, allergens, userName, onStartScan, 
                 {new Date(recent.timestamp).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
               </Text>
             </View>
-            <View style={[styles.ratingPill, { backgroundColor: RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.rating].bg }]}>
-              <Text style={[styles.ratingPillText, { color: RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.rating].color }]}>
-                {RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.rating].label}
+            <View style={[styles.ratingPill, { backgroundColor: RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.reason === 'noAllergens' ? 'none' : recentVerdict.rating].bg }]}>
+              <Text style={[styles.ratingPillText, { color: RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.reason === 'noAllergens' ? 'none' : recentVerdict.rating].color }]}>
+                {RATING_BADGE[recentVerdict.reason === 'notChecked' ? 'rescan' : recentVerdict.reason === 'noAllergens' ? 'none' : recentVerdict.rating].label}
               </Text>
             </View>
           </View>

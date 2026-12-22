@@ -14,11 +14,21 @@ export function highestSeverity(names: string[], allergens: Allergen[]): Allerge
 export interface Verdict {
   rating: 'safe' | 'warning' | 'danger' | 'unknown';
   /** Why the rating is unknown. */
-  reason?: 'unreadable' | 'unverified' | 'notChecked';
+  reason?: 'unreadable' | 'unverified' | 'notChecked' | 'noAllergens';
   /** Allergens switched on now that this scan did not look for. */
   notChecked: string[];
   detected: DetectedAllergen[];
   traces: TraceAllergen[];
+}
+
+/** getVerdict, remembered per scan until the allergen list changes. For screens that rate many scans. */
+const remembered = new WeakMap<ScanResult, { allergens: Allergen[]; verdict: Verdict }>();
+export function getVerdictCached(result: ScanResult, allergens: Allergen[]): Verdict {
+  const hit = remembered.get(result);
+  if (hit && hit.allergens === allergens) return hit.verdict;
+  const verdict = getVerdict(result, allergens);
+  remembered.set(result, { allergens, verdict });
+  return verdict;
 }
 
 /**
@@ -60,8 +70,8 @@ export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
   if (traces.some(t => highestSeverity(t.allergens, allergens) === 'fatal')) return verdict('danger');
   if (traces.length > 0) return verdict('warning');
   if (ingredients.length === 0 || result.imageIssue) return verdict('unknown', 'unreadable');
-  // With nothing switched on, the user was already warned before scanning.
-  if (enabled.length === 0) return verdict('safe');
+  // Nothing to compare the label with is not the same as safe.
+  if (enabled.length === 0) return verdict('unknown', 'noAllergens');
 
   // Nothing matched, but the AI flagged the product. That is only fine if every
   // flag is for an allergen that was on the list then and is switched off now.
@@ -69,7 +79,7 @@ export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
   const accountedFor = [...lower(allergens.map(a => a.name)), ...(checked ?? [])];
   const allSwitchedOff = flags.length > 0 && flags.every(names =>
     names.length > 0 && names.every(n => accountedFor.includes(n.toLowerCase()) && resolveTerm(n, enabled).length === 0));
-  if (result.safetyRating !== 'safe' && !allSwitchedOff) return verdict('unknown', 'unverified');
+  if (result.hasUnmatchedFlags || (result.safetyRating !== 'safe' && !allSwitchedOff)) return verdict('unknown', 'unverified');
   if (notChecked.length > 0) return verdict('unknown', 'notChecked');
   return verdict('safe');
 }

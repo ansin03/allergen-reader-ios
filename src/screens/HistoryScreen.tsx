@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Allergen, HistoryItem } from '../types';
-import { getVerdict } from '../services/verdict';
+import { getVerdictCached } from '../services/verdict';
 import PressRing from '../components/PressRing';
 import FadeIn from '../components/FadeIn';
 
@@ -17,6 +17,7 @@ const BORDER = '#E5E7EB';
 interface Props {
   history: HistoryItem[];
   allergens: Allergen[];
+  loadFailed?: boolean;
   onViewItem: (item: HistoryItem) => void;
   onClearHistory: () => void;
   onStartScan: () => void;
@@ -42,6 +43,7 @@ const RATING_BADGE: Record<string, { label: string; bg: string; color: string }>
   safe:    { label: '✓ Safe',    bg: '#d1fae5', color: '#065f46' },
   warning: { label: '⚡ Caution', bg: '#fef3c7', color: '#92400e' },
   danger:  { label: '⚠ Danger',  bg: '#fee2e2', color: '#991b1b' },
+  none:    { label: 'Not checked', bg: '#F3F4F6', color: '#374151' },
   rescan:  { label: '🔄 Scan again', bg: '#EDE9FE', color: '#5B21B6' },
   unknown: { label: '🔍 Unknown', bg: '#F9FAFB', color: GRAY },
 };
@@ -58,11 +60,11 @@ function formatDate(ts: number) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-export default function HistoryScreen({ history, allergens, onViewItem, onClearHistory, onStartScan }: Props) {
+export default function HistoryScreen({ history, allergens, loadFailed, onViewItem, onClearHistory, onStartScan }: Props) {
   const navigation = useNavigation<any>();
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
 
-  const rated = history.map(item => ({ item, verdict: getVerdict(item, allergens) }));
+  const rated = history.map(item => ({ item, verdict: getVerdictCached(item, allergens) }));
   const filtered = activeFilter === 'all' ? rated : rated.filter(r => r.verdict.rating === activeFilter);
 
   const confirmClear = () => {
@@ -101,8 +103,8 @@ export default function HistoryScreen({ history, allergens, onViewItem, onClearH
       {history.length === 0 && (
         <View style={styles.emptyState}>
           <Text style={styles.emptyIcon}>🕐</Text>
-          <Text style={styles.emptyTitle}>No scans yet</Text>
-          <Text style={styles.emptySubtitle}>Your scan history will appear here after your first scan.</Text>
+          <Text style={styles.emptyTitle}>{loadFailed ? "Couldn't load your history" : 'No scans yet'}</Text>
+          <Text style={styles.emptySubtitle}>{loadFailed ? 'Your past scans are not lost. Reopen the app to try again.' : 'Your scan history will appear here after your first scan.'}</Text>
           <PressRing borderRadius={16} onPress={() => { onStartScan(); navigation.navigate('Scan'); }} style={styles.startScanBtn}>
             <Text style={styles.startScanText}>Start your first scan</Text>
           </PressRing>
@@ -117,7 +119,7 @@ export default function HistoryScreen({ history, allergens, onViewItem, onClearH
 
       <ScrollView contentContainerStyle={styles.list}>
         {filtered.map(({ item, verdict }, i) => {
-          const badge = RATING_BADGE[verdict.reason === 'notChecked' ? 'rescan' : verdict.rating];
+          const badge = RATING_BADGE[verdict.reason === 'notChecked' ? 'rescan' : verdict.reason === 'noAllergens' ? 'none' : verdict.rating];
           const count = verdict.detected.length;
           return (
             // Cascade the rows in, but cap the delay so long histories aren't slow to appear.

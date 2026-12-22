@@ -15,7 +15,26 @@ export class ApiError extends Error {
 }
 
 // ── Base fetch wrapper ─────────────────────────────────────────────────────────
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+// Requests still running are dropped at sign-out, so they can't finish for the wrong person.
+const running = new Set<AbortController>();
+export function cancelRequests() { running.forEach(c => c.abort()); running.clear(); }
+
+async function request<T>(path: string, options: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
+  const controller = new AbortController();
+  running.add(controller);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await send<T>(path, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('This is taking too long. Check your connection and try again.');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    running.delete(controller);
+  }
+}
+
+async function send<T>(path: string, options: RequestInit): Promise<T> {
   const token = await getToken();
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -59,7 +78,7 @@ export const authApi = {
 // ── Analyze ────────────────────────────────────────────────────────────────────
 export const analyzeApi = {
   analyze: (base64Image: string, userAllergens: string[]) =>
-    request<ScanResult>('/analyze', { method: 'POST', body: JSON.stringify({ base64Image, userAllergens }) }),
+    request<ScanResult>('/analyze', { method: 'POST', body: JSON.stringify({ base64Image, userAllergens }) }, 100_000), // the server retries the AI for up to 90s
 };
 
 // ── Allergens ──────────────────────────────────────────────────────────────────

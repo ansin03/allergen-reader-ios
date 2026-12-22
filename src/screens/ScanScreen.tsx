@@ -23,11 +23,13 @@ const BORDER = '#E5E7EB';
 
 interface Props {
   allergens: Allergen[];
-  onResult: (result: ScanResult, imageUri?: string) => void;
+  onResult: (result: ScanResult, imageUri: string, isCurrent: () => boolean) => void;
   isOnline?: boolean;
+  /** Called when a scan starts. The function it returns says whether that scan is still the one on screen. */
+  onScanStart: () => () => boolean;
 }
 
-export default function ScanScreen({ allergens, onResult, isOnline = true }: Props) {
+export default function ScanScreen({ allergens, onResult, onScanStart, isOnline = true }: Props) {
   const [loading,    setLoading]    = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
 
@@ -45,6 +47,7 @@ export default function ScanScreen({ allergens, onResult, isOnline = true }: Pro
   const analyzeImage = async (uri: string) => {
     setPreviewUri(null);
     setLoading(true);
+    const isCurrent = onScanStart();
     try {
       const extension = uri.split('?')[0].split('.').pop()?.toLowerCase();
       if (!extension || !['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'].includes(extension)) {
@@ -61,6 +64,7 @@ export default function ScanScreen({ allergens, onResult, isOnline = true }: Pro
       const base64 = await FileSystem.readAsStringAsync(compressedUri, { encoding: 'base64' as any });
       const result = await analyzeApi.analyze(base64, activeNames);
       if (result.ingredientsVisible === false) {
+        if (!isCurrent()) return;
         const messages: Record<string, string> = {
           blurry:     'The image is too blurry to read safely. Please retake a clearer, in-focus photo of the ingredient list.',
           incomplete: 'The ingredient list appears cut off. Please retake to capture the full list.',
@@ -73,8 +77,9 @@ export default function ScanScreen({ allergens, onResult, isOnline = true }: Pro
         Alert.alert(result.unverified ? 'Could Not Confirm This Is Safe' : 'Cannot Read Label', msg, [{ text: 'Retake', onPress: () => {} }]);
         return;
       }
-      onResult({ ...result, checkedAllergens: activeNames }, uri);
+      onResult({ ...result, checkedAllergens: activeNames }, uri, isCurrent);
     } catch (err) {
+      if (!isCurrent()) return;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Analysis Error', `${err instanceof Error ? err.message : String(err)}`);
     } finally {
