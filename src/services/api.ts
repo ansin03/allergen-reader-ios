@@ -84,7 +84,8 @@ export const analyzeApi = {
 // ── Allergens ──────────────────────────────────────────────────────────────────
 export const allergensApi = {
   get:    ()                      => request<Allergen[]>('/allergens'),
-  update: (allergens: Allergen[]) => request<Allergen[]>('/allergens', { method: 'PUT', body: JSON.stringify({ allergens }) }),
+  // `replaces` is the list this one was made from. The server answers 409 if it has changed since.
+  update: (allergens: Allergen[], replaces: Allergen[]) => request<Allergen[]>('/allergens', { method: 'PUT', body: JSON.stringify({ allergens, replaces }) }),
 };
 
 // ── History ────────────────────────────────────────────────────────────────────
