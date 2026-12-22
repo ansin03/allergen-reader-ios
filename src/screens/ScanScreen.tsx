@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet,
   Alert, ScrollView, Image,
@@ -9,17 +9,13 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as Haptics from 'expo-haptics';
 import { Allergen, ScanResult } from '../types';
 import { analyzeApi } from '../services/api';
-import PressRing from '../components/PressRing';
-import FadeIn from '../components/FadeIn';
-import GradientButton from '../components/GradientButton';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { useIsFocused } from '@react-navigation/native';
+import { Button } from '../components/ui';
+import { Icon } from '../components/Icons';
 import ScanningIndicator from '../components/ScanningIndicator';
-
-const PURPLE = '#6D28D9';
-const PURPLE_LIGHT = '#EDE9FE';
-const BLACK = '#111827';
-const GRAY = '#6B7280';
-const MUTED = '#9CA3AF';
-const BORDER = '#E5E7EB';
+import { COLORS, TYPE } from '../theme';
 
 interface Props {
   allergens: Allergen[];
@@ -27,11 +23,16 @@ interface Props {
   isOnline?: boolean;
   /** Called when a scan starts. The function it returns says whether that scan is still the one on screen. */
   onScanStart: () => () => boolean;
+  /** Set when another screen asked for a scan, so the camera or library opens without a second tap. */
+  request: 'camera' | 'library' | null;
+  onRequestHandled: () => void;
 }
 
-export default function ScanScreen({ allergens, onResult, onScanStart, isOnline = true }: Props) {
+export default function ScanScreen({ allergens, onResult, onScanStart, request, onRequestHandled, isOnline = true }: Props) {
   const [loading,    setLoading]    = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
 
   const activeNames = allergens.filter(a => a.enabled).map(a => a.name);
 
@@ -139,74 +140,77 @@ export default function ScanScreen({ allergens, onResult, onScanStart, isOnline 
     }
   };
 
+  useEffect(() => {
+    if (!request) return;
+    onRequestHandled();
+    if (loading) return; // a scan is already running, so show that one
+    setPreviewUri(null);
+    if (request === 'camera') takePhoto(); else pickImage();
+  }, [request]);
+
   if (loading) {
     return (
       <View style={styles.center}>
-        <ScanningIndicator />
+        <ScanningIndicator names={activeNames} />
       </View>
     );
   }
 
   if (previewUri) {
     return (
-      <View style={styles.previewContainer}>
-        <Text style={styles.previewTitle}>Check Your Photo</Text>
-        <Text style={styles.previewSubtitle}>Make sure the full ingredient list is visible and in focus</Text>
-        <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
-        <GradientButton
-          label="Looks Good — Analyse"
-          onPress={() => analyzeImage(previewUri)}
-          disabled={loading}
-          containerStyle={styles.confirmBtn}
-        />
-        <PressRing borderRadius={16} onPress={() => setPreviewUri(null)} style={styles.retakeBtn}>
-          <Text style={styles.retakeBtnText}>Retake Photo</Text>
-        </PressRing>
+      <View style={[styles.preview, { paddingTop: insets.top + 16 }]}>
+        {focused && <StatusBar style="light" />}
+        <Text style={[TYPE.title, { color: COLORS.white }]}>Can you read every word?</Text>
+        <Text style={[TYPE.body, { color: '#D5E0D9' }]}>If you can't, the app probably can't either.</Text>
+        <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" accessibilityLabel="Your photo of the label" />
+        <Button label="Looks good, check it" onPress={() => analyzeImage(previewUri)} />
+        <Button label="Use a different photo" kind="secondary" onPress={() => setPreviewUri(null)} style={{ marginTop: 14 }} />
       </View>
     );
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <FadeIn>
-        <Text style={styles.title}>Scan a Label</Text>
-      </FadeIn>
-      <FadeIn delay={70}>
-        <Text style={styles.subtitle}>Take a photo or upload an image of an ingredient label</Text>
-      </FadeIn>
-      <FadeIn delay={140} style={styles.actions}>
-        <GradientButton label="Take Photo" onPress={takePhoto} disabled={loading} />
-        <PressRing borderRadius={18} onPress={pickImage} disabled={loading} style={[styles.secondaryBtn, loading && { opacity: 0.5 }]}>
-          <Text style={styles.secondaryBtnText}>Upload from Library</Text>
-        </PressRing>
-      </FadeIn>
-      <FadeIn delay={220} style={styles.hints}>
-        <Text style={styles.hintsTitle}>For best results:</Text>
-        <Text style={styles.hintItem}>• Photograph the full ingredient list</Text>
-        <Text style={styles.hintItem}>• Hold steady for a sharp, clear image</Text>
-        <Text style={styles.hintItem}>• Ensure good lighting — avoid shadows</Text>
-        <Text style={styles.hintItem}>• Capture the entire list, not just part of it</Text>
-      </FadeIn>
-    </ScrollView>
+    <View style={[styles.container, { paddingTop: insets.top + 10 }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={TYPE.display}>Scan a label</Text>
+        <Text style={TYPE.body}>Find the ingredient list. It's usually on the back or side.</Text>
+
+        {/* What a good photo looks like */}
+        <View style={styles.frame} accessible accessibilityLabel="Example of a good photo: the whole ingredient list, straight and in focus">
+          <View style={[styles.corner, styles.tl]} /><View style={[styles.corner, styles.tr]} />
+          <View style={[styles.corner, styles.bl]} /><View style={[styles.corner, styles.br]} />
+          <Text style={styles.sample}><Text style={{ fontWeight: '800' }}>Ingredients:</Text> oats, honey, almonds, sunflower oil, salt.{'\n'}<Text style={{ fontWeight: '800' }}>Contains:</Text> tree nuts. May contain milk.</Text>
+        </View>
+
+        {['Get the whole list, including "may contain"', 'Fill the frame and hold steady', 'Use good light, with no glare'].map(tip => (
+          <View key={tip} style={styles.tip}>
+            <Icon name="check" size={22} color={COLORS.blue} width={3} />
+            <Text style={styles.tipText}>{tip}</Text>
+          </View>
+        ))}
+      </ScrollView>
+      <View style={styles.actions}>
+        <Button label="Take photo" icon="camera" onPress={takePhoto} disabled={loading} />
+        <Button label="Choose from library" icon="photo" kind="secondary" onPress={pickImage} disabled={loading} />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:        { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#fff' },
-  center:           { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  title:            { fontSize: 28, fontWeight: '700', color: BLACK, marginBottom: 8, letterSpacing: -0.4 },
-  subtitle:         { fontSize: 15, fontWeight: '400', color: GRAY, textAlign: 'center', marginBottom: 32, lineHeight: 22 },
-  actions:          { width: '100%', gap: 14, marginBottom: 28 },
-  secondaryBtn:     { width: '100%', backgroundColor: '#fff', borderRadius: 20, paddingVertical: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: BORDER },
-  secondaryBtnText: { color: BLACK, fontWeight: '700', fontSize: 17 },
-  hints:            { width: '100%', backgroundColor: PURPLE_LIGHT, borderRadius: 16, padding: 16, borderLeftWidth: 3, borderLeftColor: PURPLE },
-  hintsTitle:       { fontSize: 13, fontWeight: '700', color: '#4C1D95', marginBottom: 8 },
-  hintItem:         { fontSize: 13, color: '#5B21B6', lineHeight: 22 },
-  previewContainer: { flex: 1, backgroundColor: '#0A0A0A', padding: 20, paddingTop: 52 },
-  previewTitle:     { fontSize: 20, fontWeight: '800', color: '#fff', textAlign: 'center', marginBottom: 6 },
-  previewSubtitle:  { fontSize: 13, color: MUTED, textAlign: 'center', marginBottom: 16, lineHeight: 18 },
-  previewImage:     { width: '100%', flex: 1, borderRadius: 16, marginBottom: 16 },
-  confirmBtn:       { marginBottom: 10 },
-  retakeBtn:        { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 16, paddingVertical: 16, alignItems: 'center' },
-  retakeBtnText:    { color: MUTED, fontWeight: '700', fontSize: 16 },
+  container:    { flex: 1, backgroundColor: COLORS.white },
+  content:      { flexGrow: 1, paddingHorizontal: 24, paddingBottom: 16 },
+  center:       { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.sky },
+  frame:        { backgroundColor: COLORS.sky, borderRadius: 20, paddingVertical: 34, paddingHorizontal: 28, marginTop: 20, marginBottom: 18 },
+  sample:       { fontSize: 16, lineHeight: 23, color: COLORS.ink, backgroundColor: COLORS.white, padding: 14 },
+  corner:       { position: 'absolute', width: 26, height: 26, borderColor: COLORS.ink },
+  tl:           { top: 14, left: 12, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 10 },
+  tr:           { top: 14, right: 12, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 10 },
+  bl:           { bottom: 14, left: 12, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 10 },
+  br:           { bottom: 14, right: 12, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 10 },
+  tip:          { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 7 },
+  tipText:      { ...TYPE.body, color: COLORS.ink, flex: 1 },
+  actions:      { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 14, gap: 12 },
+  preview:      { flex: 1, backgroundColor: COLORS.ink, paddingHorizontal: 24, paddingBottom: 14 },
+  previewImage: { width: '100%', flex: 1, borderRadius: 16, marginVertical: 16 },
 });

@@ -1,24 +1,16 @@
 import React, { useState } from 'react';
-import {
-  View, Text, ScrollView, Switch,
-  TextInput, StyleSheet, Alert,
-} from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 import { Allergen, AllergenSeverity } from '../types';
-import { SEVERITY_CONFIG } from '../constants';
-import PressRing from '../components/PressRing';
-import GradientButton from '../components/GradientButton';
-import FadeIn from '../components/FadeIn';
-
-const PURPLE = '#6D28D9';
-const PURPLE_LIGHT = '#EDE9FE';
-const BLACK = '#111827';
-const GRAY = '#6B7280';
-const MUTED = '#9CA3AF';
-const BORDER = '#E5E7EB';
+import { Icon } from '../components/Icons';
+import { Button, Field, LinkButton, SeverityPicker, SeverityTag } from '../components/ui';
+import { COLORS, TONES, TYPE } from '../theme';
 
 interface Props {
   allergens: Allergen[];
   onToggle: (id: string) => void;
+  onSetSeverity: (id: string, severity: AllergenSeverity) => void;
   onAdd: (name: string, severity: AllergenSeverity) => void;
   onRemove: (id: string) => void;
   onLogout: () => void;
@@ -27,15 +19,19 @@ interface Props {
   onSignIn: () => void;
 }
 
-export default function SettingsScreen({ allergens, onToggle, onAdd, onRemove, onLogout, onDeleteAccount, isGuest, onSignIn }: Props) {
+export default function SettingsScreen({ allergens, onToggle, onSetSeverity, onAdd, onRemove, onLogout, onDeleteAccount, isGuest, onSignIn }: Props) {
+  const insets = useSafeAreaInsets();
   const [newName,     setNewName]     = useState('');
   const [newSeverity, setNewSeverity] = useState<AllergenSeverity>('mild');
+  const [open,        setOpen]        = useState<string | null>(null);
   const [deleting,    setDeleting]    = useState(false);
+  const on = allergens.filter(a => a.enabled).length;
 
   const handleAdd = () => {
     if (!newName.trim()) return;
     onAdd(newName.trim(), newSeverity);
     setNewName('');
+    setNewSeverity('mild');
   };
 
   const confirmDeleteAccount = () => {
@@ -69,97 +65,72 @@ export default function SettingsScreen({ allergens, onToggle, onAdd, onRemove, o
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingTop: insets.top + 10, paddingHorizontal: 24, paddingBottom: 40 }}
+      keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <Text style={TYPE.display}>Your list</Text>
+      <Text style={TYPE.body}>{on === 0 ? 'Nothing is switched on, so scans have nothing to look for.' : `Every scan checks for the ${on} switched on. Tap a name to change how serious it is.`}</Text>
+
       {isGuest && (
-        <PressRing borderRadius={14} onPress={onSignIn} style={styles.guestBanner}>
-          <Text style={styles.guestBannerTitle}>You're using EatSurely as a guest</Text>
-          <Text style={styles.guestBannerSub}>Sign in to sync your allergen profile across devices →</Text>
-        </PressRing>
+        <Pressable onPress={onSignIn} accessibilityRole="button" style={styles.guest}>
+          <View style={{ flex: 1 }}>
+            <Text style={TYPE.item}>You're using EatSurely as a guest</Text>
+            <Text style={[TYPE.small, { color: COLORS.ink }]}>Sign in to keep your list if you change phones.</Text>
+          </View>
+          <Icon name="right" size={20} />
+        </Pressable>
       )}
 
-      <FadeIn><Text style={styles.heading}>My Allergens</Text></FadeIn>
+      <View style={styles.add}>
+        <Field placeholder="Add something else" value={newName} onChangeText={setNewName} maxLength={100} onSubmitEditing={handleAdd} returnKeyType="done" />
+        {!!newName.trim() && (
+          <>
+            <SeverityPicker value={newSeverity} onChange={setNewSeverity} />
+            <Button label="Add to list" onPress={handleAdd} />
+          </>
+        )}
+      </View>
 
       {allergens.map(a => {
-        const cfg = SEVERITY_CONFIG[a.severity];
+        const isOpen = open === a.id;
         return (
-          <View key={a.id} style={styles.row}>
-            <Text style={styles.emoji}>{a.emoji}</Text>
-            <View style={styles.rowInfo}>
-              <Text style={styles.rowName}>{a.name}</Text>
-              <View style={[styles.badge, { backgroundColor: cfg.color }]}>
-                <Text style={[styles.badgeText, { color: cfg.textColor }]}>{cfg.label}</Text>
-              </View>
+          <View key={a.id} style={styles.item}>
+            <View style={styles.row}>
+              <Pressable onPress={() => setOpen(isOpen ? null : a.id)} accessibilityRole="button" accessibilityState={{ expanded: isOpen }}
+                accessibilityLabel={`${a.name}, ${a.severity}. Change or remove`} style={styles.name}>
+                <Text style={[styles.emoji, !a.enabled && { opacity: 0.45 }]} allowFontScaling={false}>{a.emoji === '⚠️' ? '🍽️' : a.emoji}</Text>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[TYPE.item, !a.enabled && { color: COLORS.gray }]}>{a.name}</Text>
+                  {a.enabled ? <SeverityTag severity={a.severity} /> : <Text style={TYPE.small}>Off</Text>}
+                </View>
+                <Icon name={isOpen ? 'up' : 'down'} size={18} color={COLORS.gray} />
+              </Pressable>
+              <Switch value={a.enabled} accessibilityLabel={a.name} onValueChange={() => { Haptics.selectionAsync().catch(() => {}); onToggle(a.id); }}
+                trackColor={{ true: COLORS.blue, false: '#C5D0C9' }} thumbColor="#fff" />
             </View>
-            <Switch value={a.enabled} onValueChange={() => onToggle(a.id)}
-              trackColor={{ true: PURPLE }} thumbColor="#fff" />
-            <PressRing borderRadius={6} onPress={() => confirmRemove(a)} style={styles.removeBtn}>
-              <Text style={styles.removeBtnText}>✕</Text>
-            </PressRing>
+            {isOpen && (
+              <View style={styles.open}>
+                <SeverityPicker value={a.severity} onChange={s => onSetSeverity(a.id, s)} />
+                <LinkButton label="Remove from list" color={TONES.danger.deep} onPress={() => confirmRemove(a)} />
+              </View>
+            )}
           </View>
         );
       })}
 
-      <View style={styles.addSection}>
-        <Text style={styles.addTitle}>Add Allergen</Text>
-        <TextInput style={styles.input} placeholder="Allergen name" value={newName}
-          onChangeText={setNewName} maxLength={100} placeholderTextColor={MUTED} />
-        <View style={styles.severityRow}>
-          {(['fatal', 'intolerance', 'mild'] as AllergenSeverity[]).map(s => (
-            <PressRing key={s} borderRadius={10} containerStyle={styles.flexOne}
-              onPress={() => setNewSeverity(s)}
-              style={[styles.severityBtn, newSeverity === s && styles.severityBtnActive]}>
-              <Text style={[styles.severityBtnText, newSeverity === s && styles.severityBtnTextActive]}>
-                {SEVERITY_CONFIG[s].label}
-              </Text>
-            </PressRing>
-          ))}
-        </View>
-        <GradientButton label="Add Allergen" size="md" onPress={handleAdd} />
-      </View>
-
-      <PressRing borderRadius={16} onPress={onLogout} style={styles.logoutBtn}>
-        <Text style={styles.logoutText}>{isGuest ? 'Sign In / Create Account' : 'Sign Out'}</Text>
-      </PressRing>
-
-      {!isGuest && (
-        <PressRing borderRadius={16} onPress={confirmDeleteAccount} disabled={deleting} style={styles.deleteAccountBtn}>
-          <Text style={styles.deleteAccountText}>
-            {deleting ? 'Deleting Account…' : 'Delete Account'}
-          </Text>
-        </PressRing>
-      )}
+      <Text style={[TYPE.heading, { marginTop: 32 }]}>Account</Text>
+      <LinkButton label={isGuest ? 'Sign in or create an account' : 'Sign out'} onPress={onLogout} />
+      {!isGuest && <LinkButton label={deleting ? 'Deleting account…' : 'Delete account'} color={TONES.danger.deep} disabled={deleting} onPress={confirmDeleteAccount} />}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container:             { flex: 1, backgroundColor: '#fff' },
-  content:               { padding: 20, paddingBottom: 40 },
-  heading:               { fontSize: 28, fontWeight: '700', color: BLACK, marginBottom: 16, letterSpacing: -0.4 },
-  row:                   { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 14, padding: 14, marginBottom: 8, borderWidth: 1, borderColor: BORDER },
-  emoji:                 { fontSize: 24, marginRight: 12 },
-  rowInfo:               { flex: 1 },
-  rowName:               { fontSize: 15, fontWeight: '700', color: BLACK },
-  badge:                 { alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, marginTop: 2 },
-  badgeText:             { fontSize: 11, fontWeight: '600' },
-  removeBtn:             { marginLeft: 8, padding: 6 },
-  removeBtnText:         { color: MUTED, fontSize: 16 },
-  addSection:            { backgroundColor: '#FAFAFA', borderRadius: 16, padding: 16, marginTop: 16, marginBottom: 16, borderWidth: 1, borderColor: BORDER },
-  addTitle:              { fontSize: 16, fontWeight: '700', color: BLACK, marginBottom: 12 },
-  input:                 { borderWidth: 1.5, borderColor: BORDER, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, marginBottom: 12, color: BLACK, backgroundColor: '#fff' },
-  severityRow:           { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  flexOne:               { flex: 1 },
-  severityBtn:           { borderWidth: 1.5, borderColor: BORDER, borderRadius: 10, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  severityBtnActive:     { borderColor: PURPLE, backgroundColor: PURPLE_LIGHT },
-  severityBtnText:       { fontSize: 12, fontWeight: '600', color: GRAY },
-  severityBtnTextActive: { color: PURPLE },
-  addBtn:                { backgroundColor: PURPLE, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  addBtnText:            { color: '#fff', fontWeight: '700', fontSize: 15 },
-  guestBanner:           { backgroundColor: PURPLE_LIGHT, borderRadius: 14, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: '#DDD6FE' },
-  guestBannerTitle:      { fontSize: 14, fontWeight: '700', color: '#4C1D95', marginBottom: 4 },
-  guestBannerSub:        { fontSize: 13, color: PURPLE },
-  logoutBtn:             { borderWidth: 1.5, borderColor: '#fca5a5', borderRadius: 16, paddingVertical: 16, alignItems: 'center' },
-  logoutText:            { color: '#ef4444', fontWeight: '700', fontSize: 15 },
-  deleteAccountBtn:      { borderWidth: 1.5, borderColor: '#fca5a5', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12, backgroundColor: '#fee2e2' },
-  deleteAccountText:     { color: '#b91c1c', fontWeight: '700', fontSize: 15 },
+  container: { flex: 1, backgroundColor: COLORS.white },
+  guest:     { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.sky, borderRadius: 16, padding: 16, marginTop: 16 },
+  add:       { marginTop: 16, marginBottom: 8, gap: 12 },
+  item:      { borderBottomWidth: 1, borderColor: COLORS.line },
+  row:       { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  name:      { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, minHeight: 68 },
+  emoji:     { fontSize: 30, width: 40, textAlign: 'center' },
+  open:      { paddingBottom: 8, gap: 4 },
 });

@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, ActivityIndicator, AppState, StyleSheet, Text, Alert, TouchableOpacity } from 'react-native';
+import { View, ActivityIndicator, AppState, Image, StyleSheet, Text, Alert } from 'react-native';
+import { useFonts } from 'expo-font';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaInsetsContext, SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
@@ -24,6 +27,9 @@ import { Allergen, AllergenSeverity, HistoryItem, ScanResult, Profile } from './
 import { DEFAULT_ALLERGENS } from './src/constants';
 import { getToken, clearToken, allergensApi, historyApi, authApi, ApiError, cancelRequests } from './src/services/api';
 import { dedupe, mergeLists, nameKey, sameList } from './src/services/lists';
+import { Icon, IconName } from './src/components/Icons';
+import { Button, LinkButton } from './src/components/ui';
+import { COLORS, FONT, TONES, TYPE } from './src/theme';
 
 // hasOnboarded is missing for people who signed in before it was stored; they are past setup.
 interface AuthUser { name: string; email: string; hasOnboarded?: boolean; }
@@ -42,7 +48,24 @@ async function readJson<T>(key: string): Promise<T | null> {
 
 const Tab = createBottomTabNavigator();
 
+const TAB_ICONS: Record<string, IconName> = { Home: 'home', Scan: 'scan', 'Find Food': 'food', History: 'history', Settings: 'list' };
+
 export default function App() {
+  const [fontsReady, fontError] = useFonts({
+    [FONT.bold]: require('./assets/fonts/Fredoka_600SemiBold.ttf'),
+    [FONT.medium]: require('./assets/fonts/Fredoka_500Medium.ttf'),
+  });
+  return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <StatusBar style="dark" />
+      <Main fontsReady={fontsReady || !!fontError} />
+    </SafeAreaProvider>
+  );
+}
+
+function Main({ fontsReady }: { fontsReady: boolean }) {
+  const insets = useSafeAreaInsets();
+  const [scanRequest,     setScanRequest]    = useState<'camera' | 'library' | null>(null);
   const [user,            setUser]           = useState<AuthUser | null>(null);
   const [isGuest,         setIsGuest]        = useState(false);
   const [appReady,        setAppReady]       = useState(false);
@@ -324,6 +347,7 @@ export default function App() {
     setCurrentResult(null);
     setCurrentImageUri(undefined);
     setScanTab('scan');
+    setScanRequest(null);
     setSyncError(false);
     setLoadFailed(false);
     setAppReady(true);
@@ -350,6 +374,9 @@ export default function App() {
 
   const handleToggle = (id: string) =>
     setAllergens(prev => prev.map(a => a.id === id ? { ...a, enabled: !a.enabled } : a));
+
+  const handleSetSeverity = (id: string, severity: AllergenSeverity) =>
+    setAllergens(prev => prev.map(a => a.id === id ? { ...a, severity } : a));
 
   const handleAdd = (typed: string, severity: AllergenSeverity) => {
     const name = typed.trim().replace(/\s+/g, ' ');
@@ -401,10 +428,19 @@ export default function App() {
     if (!isGuest) historyApi.clear().catch(() => {});
   };
 
-  if (!appReady) {
+  /** Open the scanner with the camera or library already coming up. */
+  const startScan = (source: 'camera' | 'library') => {
+    setCurrentResult(null);
+    setCurrentImageUri(undefined);
+    setScanTab('scan');
+    setScanRequest(source);
+    navigate('Scan');
+  };
+
+  if (!appReady || !fontsReady) {
     return (
       <View style={styles.loading}>
-        <ActivityIndicator size="large" color="#6D28D9" />
+        <ActivityIndicator size="large" color={COLORS.blue} />
       </View>
     );
   }
@@ -412,95 +448,74 @@ export default function App() {
   if (!user && !isGuest) return <LoginScreen onAuth={handleAuth} onGuest={handleGuest} />;
   if (loadFailed) {
     return (
-      <View style={[styles.loading, { padding: 32 }]}>
-        <Text style={styles.blockedTitle}>Couldn't load your allergens</Text>
-        <Text style={styles.blockedText}>
+      <View style={styles.loading}>
+        <Image source={require('./assets/mascot.png')} style={styles.mascot} accessibilityIgnoresInvertColors />
+        <Text style={[TYPE.title, styles.center]}>Couldn't load your allergens</Text>
+        <Text style={[TYPE.body, styles.center]}>
           Scanning is off until your saved list loads, so nothing gets missed. Check your connection and try again.
         </Text>
-        <TouchableOpacity style={styles.blockedBtn} onPress={() => user && loadUserData(user)}>
-          <Text style={styles.syncRetryText}>Try Again</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={handleLogout}>
-          <Text style={styles.blockedText}>Log out</Text>
-        </TouchableOpacity>
+        <Button label="Try again" onPress={() => { if (user) loadUserData(user); }} style={styles.blockedBtn} />
+        <LinkButton label="Log out" onPress={handleLogout} />
       </View>
     );
   }
   if (showOnboarding) return <OnboardingScreen initialAllergens={setupAllergens} onComplete={handleOnboardingComplete} />;
 
+  const banner = !isOnline || syncError;
+
   return (
     <ErrorBoundary>
     <NavigationContainer ref={navigationRef}>
-      {/* ── Offline banner ── */}
-      {!isOnline && (
-        <View style={styles.offlineBanner}>
-          <Text style={styles.offlineText}>No internet connection — scanning unavailable</Text>
+      {banner && (
+        <View style={{ paddingTop: insets.top, backgroundColor: isOnline ? TONES.warning.bg : TONES.unknown.bg }}>
+          {!isOnline && <Text style={[styles.banner, styles.bannerText]}>No internet connection. You can't scan right now.</Text>}
+          {syncError && (
+            <View style={[styles.banner, styles.syncBanner]}>
+              <Text style={[styles.bannerText, { flex: 1 }]}>Allergen changes not saved to your account</Text>
+              <LinkButton label="Retry" color={COLORS.ink} onPress={async () => {
+                if (pendingAllergenSync.current && !await syncAllergens(pendingAllergenSync.current)) {
+                  Alert.alert('Sync Failed', 'Could not save allergen changes. Check your connection and try again.');
+                }
+              }} />
+            </View>
+          )}
         </View>
       )}
 
-      {/* ── Sync error banner ── */}
-      {syncError && (
-        <View style={styles.syncErrorBanner}>
-          <Text style={styles.syncErrorText}>Allergen changes not saved to server</Text>
-          <TouchableOpacity onPress={async () => {
-            if (pendingAllergenSync.current && !await syncAllergens(pendingAllergenSync.current)) {
-              Alert.alert('Sync Failed', 'Could not save allergen changes. Check your connection and try again.');
-            }
-          }}>
-            <Text style={styles.syncRetryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
+      {/* A banner already clears the notch, so the screens below it shouldn't leave room again. */}
+      <SafeAreaInsetsContext.Provider value={banner ? { ...insets, top: 0 } : insets}>
       <Tab.Navigator
-        screenOptions={{
+        screenOptions={({ route }) => ({
           headerShown: false,
-          tabBarActiveTintColor: '#6D28D9',
-          tabBarInactiveTintColor: '#9CA3AF',
-          tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
-          tabBarStyle: {
-            paddingBottom: 4,
-            height: 88,
-            borderTopWidth: 0,
-            backgroundColor: '#fff',
-            shadowColor: '#4C1D95',
-            shadowOpacity: 0.12,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: -4 },
-            elevation: 16,
-          },
-        }}
+          tabBarActiveTintColor: COLORS.blue,
+          tabBarInactiveTintColor: COLORS.gray,
+          tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+          tabBarStyle: { height: 62 + insets.bottom, paddingTop: 6, borderTopWidth: 1, borderTopColor: COLORS.line, backgroundColor: COLORS.white, elevation: 0 },
+          tabBarIcon: ({ color, focused }) => <Icon name={TAB_ICONS[route.name]} color={color} size={26} width={focused ? 2.8 : 2.1} />,
+        })}
       >
 
-        <Tab.Screen name="Home" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>🏠</Text> }}>
-          {() => (
-            <HomeScreen
-              history={history}
-              allergens={allergens}
-              userName={user?.name}
-              onStartScan={() => { setScanTab('scan'); }}
-              onViewResult={handleViewHistoryItem}
-              onGoToSettings={() => {}}
-            />
-          )}
+        <Tab.Screen name="Home">
+          {() => <HomeScreen history={history} allergens={allergens} userName={user?.name} onStartScan={startScan} onViewResult={handleViewHistoryItem} />}
         </Tab.Screen>
 
-        <Tab.Screen name="Scan" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>📷</Text> }}>
+        <Tab.Screen name="Scan">
           {() =>
             scanTab === 'result' && currentResult
-              ? <ResultScreen result={currentResult} allergens={allergens} imageUri={currentImageUri} onScanAgain={() => { setCurrentResult(null); setCurrentImageUri(undefined); setScanTab('scan'); }} />
-              : <ScanScreen allergens={allergens} onResult={handleResult} onScanStart={handleScanStart} isOnline={isOnline} />
+              ? <ResultScreen result={currentResult} allergens={allergens} imageUri={currentImageUri} onScanAgain={() => startScan('camera')} />
+              : <ScanScreen allergens={allergens} onResult={handleResult} onScanStart={handleScanStart} isOnline={isOnline}
+                  request={scanRequest} onRequestHandled={() => setScanRequest(null)} />
           }
         </Tab.Screen>
 
         {/* Prototype: shown in development only, so unchecked data can't reach the App Store. */}
         {__DEV__ && (
-          <Tab.Screen name="Find Food" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>🍔</Text> }}>
+          <Tab.Screen name="Find Food">
             {() => <FindFoodScreen allergens={allergens} />}
           </Tab.Screen>
         )}
 
-        <Tab.Screen name="History" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>🕐</Text> }}>
+        <Tab.Screen name="History">
           {() => (
             <HistoryScreen
               history={history}
@@ -508,14 +523,14 @@ export default function App() {
               loadFailed={historyFailed}
               onViewItem={handleViewHistoryItem}
               onClearHistory={handleClearHistory}
-              onStartScan={() => { setScanTab('scan'); }}
+              onStartScan={() => startScan('camera')}
             />
           )}
         </Tab.Screen>
 
-        <Tab.Screen name="Settings" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>⚙️</Text> }}>
+        <Tab.Screen name="Settings">
           {() => (
-            <SettingsScreen allergens={allergens} onToggle={handleToggle}
+            <SettingsScreen allergens={allergens} onToggle={handleToggle} onSetSeverity={handleSetSeverity}
               onAdd={handleAdd} onRemove={handleRemove} onLogout={handleLogout}
               onDeleteAccount={handleDeleteAccount}
               isGuest={isGuest}
@@ -524,21 +539,20 @@ export default function App() {
         </Tab.Screen>
 
       </Tab.Navigator>
+      </SafeAreaInsetsContext.Provider>
     </NavigationContainer>
     </ErrorBoundary>
   );
 }
 
 const styles = StyleSheet.create({
-  loading:          { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  blockedTitle:     { fontSize: 20, fontWeight: '800', color: '#111827', marginBottom: 8, textAlign: 'center' },
-  blockedText:      { fontSize: 14, color: '#6B7280', textAlign: 'center', lineHeight: 20 },
-  blockedBtn:       { backgroundColor: '#6D28D9', borderRadius: 14, paddingVertical: 14, paddingRight: 36, paddingLeft: 24, marginVertical: 20 },
-  offlineBanner:    { backgroundColor: '#1e293b', paddingVertical: 8, paddingHorizontal: 16, alignItems: 'center' },
-  offlineText:      { color: '#94a3b8', fontSize: 13, fontWeight: '600' },
-  syncErrorBanner:  { backgroundColor: '#7c2d12', paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  syncErrorText:    { color: '#fed7aa', fontSize: 12, fontWeight: '600', flex: 1 },
-  syncRetryText:    { color: '#fff', fontSize: 12, fontWeight: '800', paddingLeft: 12 },
+  loading:    { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.white, padding: 32, gap: 8 },
+  mascot:     { width: 124, height: 140, resizeMode: 'contain', marginBottom: 12 },
+  center:     { textAlign: 'center' },
+  blockedBtn: { alignSelf: 'stretch', marginTop: 20 },
+  banner:     { paddingHorizontal: 24, paddingVertical: 10 },
+  bannerText: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: COLORS.ink },
+  syncBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 0, backgroundColor: TONES.warning.bg },
 });
 
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean }> {
@@ -550,9 +564,9 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
   render() {
     if (this.state.hasError) {
       return (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, backgroundColor: '#F9FAFB' }}>
-          <Text style={{ fontSize: 20, fontWeight: '800', color: '#111827', marginBottom: 8 }}>Something went wrong</Text>
-          <Text style={{ fontSize: 14, color: '#6B7280', textAlign: 'center', lineHeight: 20 }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, backgroundColor: COLORS.white }}>
+          <Text style={[TYPE.title, { marginBottom: 8 }]}>Something went wrong</Text>
+          <Text style={[TYPE.body, { textAlign: 'center' }]}>
             Please close and reopen the app. If the issue persists, contact support.
           </Text>
         </View>

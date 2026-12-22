@@ -20,7 +20,7 @@ export const DEFAULT_ALLERGENS: Allergen[] = [
 ];
 
 export const SEVERITY_CONFIG = {
-  fatal:       { label: 'Fatal',       color: '#fee2e2', textColor: '#b91c1c', dot: '#ef4444' },
-  intolerance: { label: 'Intolerance', color: '#ffedd5', textColor: '#c2410c', dot: '#f97316' },
-  mild:        { label: 'Mild',        color: '#fef9c3', textColor: '#a16207', dot: '#eab308' },
+  fatal:       { label: 'Fatal',       color: '#FDE8E6', textColor: '#9B1C14' },
+  intolerance: { label: 'Intolerance', color: '#FFE7D1', textColor: '#8A3A00' },
+  mild:        { label: 'Mild',        color: '#FFF4C2', textColor: '#665000' },
 } as const;

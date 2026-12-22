@@ -1,117 +1,51 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { COLORS, OUTLINE, TYPE } from '../theme';
+import { orList } from '../services/summary';
 
-const PURPLE = '#6D28D9';
-const MUTED = '#9CA3AF';
+const LINES = ['86%', '94%', '72%', '90%', '64%', '88%', '52%'] as const;
 
-const BOX_WIDTH = 170;
-const BOX_HEIGHT = 210;
-const BEAM_HEIGHT = 3;
+/** The magnifying glass reading down a label, line by line. */
+export default function ScanningIndicator({ names }: { names: string[] }) {
+  const move = useRef(new Animated.Value(0)).current;
+  const [slow, setSlow] = useState(false);
 
-// Faux ingredient lines, so the card reads as a label being scanned.
-const LINE_WIDTHS = ['86%', '94%', '72%', '90%', '64%', '88%', '78%'] as const;
-
-const MESSAGES = [
-  'Reading the label',
-  'Extracting ingredients',
-  'Checking your allergens',
-];
-
-export default function ScanningIndicator() {
-  const sweep = useRef(new Animated.Value(0)).current;
-  const messageOpacity = useRef(new Animated.Value(1)).current;
-  const [messageIndex, setMessageIndex] = useState(0);
-
-  // Continuous top-to-bottom-and-back scan beam.
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(sweep, {
-          toValue: 1, duration: 1500, easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-        }),
-        Animated.timing(sweep, {
-          toValue: 0, duration: 1500, easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [sweep]);
+    const id = setTimeout(() => setSlow(true), 9000);
+    const step = (toValue: number) => Animated.timing(move, { toValue, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true });
+    const loop = Animated.loop(Animated.sequence([1, 2, 3, 4, 5, 0].map(step)));
+    AccessibilityInfo.isReduceMotionEnabled().then(still => { if (!still) loop.start(); }, () => loop.start());
+    return () => { clearTimeout(id); loop.stop(); };
+  }, [move]);
 
-  // Cross-fade through the status messages.
-  useEffect(() => {
-    const id = setInterval(() => {
-      Animated.timing(messageOpacity, {
-        toValue: 0, duration: 200, useNativeDriver: true,
-      }).start(() => {
-        setMessageIndex(i => (i + 1) % MESSAGES.length);
-        Animated.timing(messageOpacity, {
-          toValue: 1, duration: 200, useNativeDriver: true,
-        }).start();
-      });
-    }, 2100);
-    return () => clearInterval(id);
-  }, [messageOpacity]);
-
-  const beamTranslate = sweep.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, BOX_HEIGHT - BEAM_HEIGHT],
-  });
-
-  // The beam softens at the extremes so it reads as a sweep, not a hard bar.
-  const beamOpacity = sweep.interpolate({
-    inputRange: [0, 0.12, 0.88, 1],
-    outputRange: [0.25, 1, 1, 0.25],
-  });
-
+  const track = [0, 1, 2, 3, 4, 5];
+  const translateX = move.interpolate({ inputRange: track, outputRange: [-52, 52, -52, 52, -52, 52] });
+  const translateY = move.interpolate({ inputRange: track, outputRange: [-78, -78, 0, 0, 72, 72] });
   return (
-    <View style={styles.wrap}>
-      <View style={styles.box}>
-        <View style={styles.lines}>
-          {LINE_WIDTHS.map((width, i) => (
-            <View key={i} style={[styles.line, { width }]} />
-          ))}
-        </View>
-
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.beam,
-            { opacity: beamOpacity, transform: [{ translateY: beamTranslate }] },
-          ]}
-        />
-
-        {/* Corner brackets — a viewfinder framing the label. */}
-        <View style={[styles.corner, styles.cornerTL]} />
-        <View style={[styles.corner, styles.cornerTR]} />
-        <View style={[styles.corner, styles.cornerBL]} />
-        <View style={[styles.corner, styles.cornerBR]} />
+    <View style={styles.wrap} accessibilityLiveRegion="polite">
+      <View style={styles.label}>
+        {LINES.map((width, i) => <View key={i} style={[styles.line, { width }]} />)}
+        <Animated.View style={[styles.lens, { transform: [{ translateX }, { translateY }] }]}>
+          <View style={styles.handle} />
+          <View style={styles.ring}><View style={styles.glass} /></View>
+        </Animated.View>
       </View>
-
-      <Animated.Text style={[styles.message, { opacity: messageOpacity }]}>
-        {MESSAGES[messageIndex]}
-      </Animated.Text>
-      <Text style={styles.hint}>This usually takes a few seconds</Text>
+      <Text style={styles.title}>Reading the label</Text>
+      <Text style={styles.text}>
+        {slow ? 'Still working. Small print can take longer.' : names.length > 0 && names.length <= 4 ? `Looking for ${orList(names)}` : names.length > 0 ? `Looking for ${names.length} things you avoid` : 'This usually takes a few seconds'}
+      </Text>
     </View>
   );
 }
 
-const CORNER = 18;
-const CORNER_WIDTH = 2.5;
-
 const styles = StyleSheet.create({
-  wrap:      { alignItems: 'center' },
-  box:       { width: BOX_WIDTH, height: BOX_HEIGHT, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5E7EB', overflow: 'hidden', justifyContent: 'center' },
-  lines:     { paddingHorizontal: 18, gap: 10 },
-  line:      { height: 7, borderRadius: 4, backgroundColor: '#EEF0F3' },
-  beam:      { position: 'absolute', left: 0, right: 0, height: BEAM_HEIGHT, backgroundColor: PURPLE, shadowColor: PURPLE, shadowOpacity: 0.6, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 4 },
-
-  corner:    { position: 'absolute', width: CORNER, height: CORNER, borderColor: PURPLE },
-  cornerTL:  { top: 8,    left: 8,  borderTopWidth: CORNER_WIDTH, borderLeftWidth: CORNER_WIDTH,  borderTopLeftRadius: 6 },
-  cornerTR:  { top: 8,    right: 8, borderTopWidth: CORNER_WIDTH, borderRightWidth: CORNER_WIDTH, borderTopRightRadius: 6 },
-  cornerBL:  { bottom: 8, left: 8,  borderBottomWidth: CORNER_WIDTH, borderLeftWidth: CORNER_WIDTH,  borderBottomLeftRadius: 6 },
-  cornerBR:  { bottom: 8, right: 8, borderBottomWidth: CORNER_WIDTH, borderRightWidth: CORNER_WIDTH, borderBottomRightRadius: 6 },
-
-  message:   { marginTop: 28, fontSize: 16, fontWeight: '700', color: '#111827', letterSpacing: -0.2 },
-  hint:      { marginTop: 6, fontSize: 13, color: MUTED },
+  wrap:   { alignItems: 'center', padding: 24 },
+  label:  { ...OUTLINE, width: 210, height: 250, borderRadius: 18, backgroundColor: COLORS.white, padding: 24, gap: 18, justifyContent: 'center' },
+  line:   { height: 9, borderRadius: 5, backgroundColor: COLORS.line },
+  lens:   { position: 'absolute', left: 61, top: 81, width: 84, height: 84 },
+  ring:   { ...OUTLINE, width: 84, height: 84, borderRadius: 42, backgroundColor: COLORS.lens, alignItems: 'center', justifyContent: 'center' },
+  glass:  { ...OUTLINE, width: 62, height: 62, borderRadius: 31, backgroundColor: 'rgba(230,240,252,0.9)' },
+  handle: { ...OUTLINE, position: 'absolute', left: -22, top: 78, width: 48, height: 20, borderRadius: 9, backgroundColor: COLORS.blue, transform: [{ rotate: '-45deg' }] },
+  title:  { ...TYPE.title, marginTop: 36, textAlign: 'center' },
+  text:   { ...TYPE.body, marginTop: 6, textAlign: 'center' },
 });

@@ -1,62 +1,41 @@
-// Single source of truth for the app's visual language.
-// Screens should pull from here rather than redeclaring hex codes locally.
+// The app's visual language, taken from the logo: chunky ink outlines, a yellow
+// lens and a blue handle.
+//
+// Green means one thing only: nothing was flagged. Never use it for buttons or
+// decoration, or it starts to look like an all-clear.
 
 export const COLORS = {
-  purple:      '#6D28D9',
-  purpleDeep:  '#4C1D95',
-  purpleDark:  '#2E1065',
-  purpleBright:'#8B5CF6',
-  purpleLight: '#EDE9FE',
-  purpleEdge:  '#DDD6FE',
-
-  black:   '#111827',
-  gray:    '#6B7280',
-  muted:   '#9CA3AF',
-  border:  '#E5E7EB',
-  surface: '#F9FAFB',
-  white:   '#FFFFFF',
-
-  danger:      '#DC2626',
-  dangerDeep:  '#991B1B',
-  dangerLight: '#FEE2E2',
-  warning:     '#D97706',
-  warningDeep: '#92400E',
-  warningLight:'#FEF3C7',
-  safe:        '#059669',
-  safeDeep:    '#065F46',
-  safeLight:   '#D1FAE5',
+  ink:      '#14301F', // outlines and text
+  gray:     '#4C6155',
+  line:     '#DCE4DF',
+  white:    '#FFFFFF',
+  mist:     '#F3F7F4',
+  sky:      '#CFE6FB',
+  blue:     '#1B62CC', // the one action colour
+  blueSoft: '#E6F0FC',
+  lens:     '#FFD42E',
 } as const;
 
-// Gradients are [from, to] pairs consumed by expo-linear-gradient.
-export const GRADIENTS = {
-  purple:  ['#7C3AED', '#5B21B6'],
-  hero:    ['#8B5CF6', '#5B21B6'],
-  night:   ['#2E1065', '#1E1B4B'],
-  danger:  ['#EF4444', '#991B1B'],
-  warning: ['#F59E0B', '#B45309'],
-  safe:    ['#10B981', '#047857'],
-  neutral: ['#9CA3AF', '#4B5563'],
+/** Each result has its own colour and, in StatusIcon, its own shape, so it never depends on colour alone. */
+export const TONES = {
+  danger:  { bg: '#CF2A20', on: '#FFFFFF', soft: '#FDE8E6', deep: '#9B1C14' },
+  warning: { bg: '#FFB52E', on: COLORS.ink, soft: '#FFF1D4', deep: '#7A4700' },
+  safe:    { bg: '#86CF57', on: COLORS.ink, soft: '#E7F6DB', deep: '#2C5E14' },
+  unknown: { bg: '#D9E3EC', on: COLORS.ink, soft: '#EBF0F4', deep: '#3C4C5A' },
+} as const;
+export type Tone = keyof typeof TONES;
+
+// One rounded face, matching the wordmark, for headings and buttons. Everything
+// else uses the phone's own font, which reads best at small sizes.
+export const FONT = { bold: 'Fredoka-SemiBold', medium: 'Fredoka-Medium' } as const;
+
+export const TYPE = {
+  display: { fontFamily: FONT.bold, fontSize: 34, lineHeight: 39, color: COLORS.ink, marginBottom: 4 },
+  title:   { fontFamily: FONT.bold, fontSize: 28, lineHeight: 34, color: COLORS.ink },
+  heading: { fontFamily: FONT.bold, fontSize: 20, lineHeight: 26, color: COLORS.ink },
+  item:    { fontSize: 17, lineHeight: 22, fontWeight: '600', color: COLORS.ink },
+  body:    { fontSize: 16, lineHeight: 23, color: COLORS.gray },
+  small:   { fontSize: 14, lineHeight: 20, color: COLORS.gray },
 } as const;
 
-export type GradientName = keyof typeof GRADIENTS;
-
-// Coloured shadow — the "glow" under primary surfaces.
-export const glow = (color: string, opacity = 0.35, radius = 18) => ({
-  shadowColor: color,
-  shadowOpacity: opacity,
-  shadowRadius: radius,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: 8,
-});
-
-export const SHADOW = {
-  card: {
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-} as const;
-
-export const RADIUS = { sm: 10, md: 14, lg: 20, xl: 26, pill: 999 } as const;
+export const OUTLINE = { borderWidth: 2.5, borderColor: COLORS.ink } as const;

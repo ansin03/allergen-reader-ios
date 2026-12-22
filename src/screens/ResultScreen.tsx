@@ -1,37 +1,26 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, View, Text, ScrollView, StyleSheet, Image } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect } from 'react';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useIsFocused } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { ScanResult, Allergen, DetectedAllergen } from '../types';
+import { ScanResult, Allergen, DetectedAllergen, NutritionalInfo } from '../types';
 import { getVerdict, highestSeverity } from '../services/verdict';
-import PressRing from '../components/PressRing';
-import FadeIn from '../components/FadeIn';
-import CountUp from '../components/CountUp';
-import { GRADIENTS, RADIUS, glow } from '../theme';
-
-const PURPLE = '#6D28D9';
-const BLACK = '#111827';
-const GRAY = '#6B7280';
-const MUTED = '#9CA3AF';
-const BORDER = '#E5E7EB';
+import { advice, headline, orList } from '../services/summary';
+import { StatusIcon } from '../components/Icons';
+import { Button, SeverityTag } from '../components/ui';
+import { COLORS, OUTLINE, TONES, TYPE } from '../theme';
 
 function highlightIngredients(ingredients: string[], detected: DetectedAllergen[]) {
-  const matchedIngredients = detected.map(d => d.ingredient.toLowerCase().trim()).filter(Boolean);
-  const isHighlighted = (ingredient: string) => {
+  const matched = detected.map(d => d.ingredient.toLowerCase().trim()).filter(Boolean);
+  return ingredients.map((ingredient, i) => {
     const ing = ingredient.toLowerCase().trim();
-    return matchedIngredients.some(m => ing !== '' && (ing === m || ing.includes(m) || m.includes(ing)));
-  };
-  return (
-    <>
-      {ingredients.map((ingredient, i) => {
-        const separator = i < ingredients.length - 1 ? ', ' : '';
-        return isHighlighted(ingredient)
-          ? <Text key={i}><Text style={{ backgroundColor: '#fef08a', color: '#713f12', fontWeight: '700' }}>{ingredient}</Text>{separator}</Text>
-          : <Text key={i}>{ingredient}{separator}</Text>;
-      })}
-    </>
-  );
+    const hit = ing !== '' && matched.some(m => ing === m || ing.includes(m) || m.includes(ing));
+    return <Text key={i}>{hit ? <Text style={styles.highlight}>{ingredient}</Text> : ingredient}{i < ingredients.length - 1 ? ', ' : ''}</Text>;
+  });
 }
+
+const NUTRITION: [keyof NutritionalInfo, string][] = [['calories', 'Calories'], ['protein', 'Protein'], ['carbs', 'Carbs'], ['sugar', 'Sugar'], ['fat', 'Fat'], ['fiber', 'Fiber']];
 
 interface Props {
   result: ScanResult;
@@ -40,23 +29,13 @@ interface Props {
   onScanAgain: () => void;
 }
 
-const RATING_CONFIG = {
-  safe:    { bg: '#f0fdf4', border: '#86efac', text: '#166534', label: 'No Flagged Ingredients', emoji: '✅', gradient: 'safe'    as const, caption: 'Nothing in this product matches your allergen profile.' },
-  warning: { bg: '#fffbeb', border: '#fcd34d', text: '#92400e', label: 'Possible Traces',         emoji: '⚠️', gradient: 'warning' as const, caption: 'Not an ingredient, but cross-contamination is possible.' },
-  danger:  { bg: '#fff1f2', border: '#fca5a5', text: '#991b1b', label: 'Ingredients Flagged',     emoji: '🚨', gradient: 'danger'  as const, caption: 'This product contains ingredients you react to.' },
-  unknown: { bg: '#F9FAFB', border: BORDER,    text: GRAY,      label: 'Ingredients Not Found',   emoji: '🔍', gradient: 'neutral' as const, caption: 'The ingredient list could not be read from this photo.' },
-};
-
 export default function ResultScreen({ result, allergens, imageUri, onScanAgain }: Props) {
-  const { rating, reason, notChecked, detected: allDetected, traces: filteredTrace } = getVerdict(result, allergens);
-  const cfg = RATING_CONFIG[rating];
-
-  // Spring the verdict card in. Declared before the early return below so the
-  // hook order stays stable across renders.
-  const intro = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.spring(intro, { toValue: 1, speed: 12, bounciness: 8, useNativeDriver: true }).start();
-  }, [intro]);
+  const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const verdict = getVerdict(result, allergens);
+  const { rating, reason, notChecked, detected, traces } = verdict;
+  const tone = TONES[rating];
+  const onHeader = { color: tone.on };
 
   // Let the verdict land physically, before the user has read a word of it.
   useEffect(() => {
@@ -68,195 +47,138 @@ export default function ResultScreen({ result, allergens, imageUri, onScanAgain 
     );
   }, [rating]);
 
-  const cardScale   = intro.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] });
-  const cardOpacity = intro.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
+  const unknown = {
+    blurry:      ['This photo is too blurry', 'The ingredient list isn\'t clear enough to read safely. Hold steady, get closer and try again.'],
+    incomplete:  ['Part of the list is cut off', 'Take another photo that shows the whole ingredient list, from the first word to the last.'],
+    unverified:  ['Couldn\'t confirm this is safe', 'Something on this label was flagged, but we couldn\'t match it to your list. Don\'t treat this product as safe. Read the label yourself, or try another photo.'],
+    noAllergens: ['Nothing to check for', 'No allergens are switched on, so this label was not compared with anything. Turn on what you avoid in Settings, then scan again.'],
+    notChecked:  ['Scan this one again', result.checkedAllergens ? `This scan didn't check for ${orList(notChecked)}. Your list has changed since then.` : 'This is an older scan, and we can\'t tell which allergens it checked for.'],
+    not_found:   ['No ingredient list found', 'Look for the list on the back or side of the package, then take a photo of it.'],
+  } as const;
+  const issue = reason && reason !== 'unreadable' ? reason : result.imageIssue ?? 'not_found';
+  const [unknownTitle, unknownText] = unknown[issue] ?? unknown.not_found;
 
-  if (rating === 'unknown') {
-    const unknownConfig = {
-      blurry:     { emoji: '📷', title: 'Photo Too Blurry', text: 'The image is not clear enough to safely read the ingredient list. Please retake a sharp, in-focus photo.' },
-      incomplete: { emoji: '✂️', title: 'Ingredient List Cut Off', text: 'The ingredient list appears to be cut off or partially visible. Please retake to capture the full list.' },
-      unverified: { emoji: '⚠️', title: 'Could Not Confirm This Is Safe', text: 'Something on this label was flagged, but we could not match it to your allergens. Do not treat this product as safe. Read the label yourself, or try another photo.' },
-      noAllergens: { emoji: '📝', title: 'Nothing To Check For', text: 'No allergens are switched on, so this label was not compared with anything. Turn on what you avoid in Settings, then scan again.' },
-      notChecked: { emoji: '🔄', title: 'Scan This Again', text: result.checkedAllergens ? `This scan did not check for ${notChecked.join(', ')}. Your list has changed since, so scan the label again.` : 'This is an older scan, and we can\'t tell which allergens it checked for. Scan the label again to be sure.' },
-      not_found:  { emoji: '🔍', title: 'No Ingredient List Found', text: 'The photo doesn\'t show an ingredient list. Please scan the back or side of the packaging where ingredients are listed.' },
-    };
-    const issue = reason && reason !== 'unreadable' ? reason : result.imageIssue ?? 'not_found';
-    const uc = unknownConfig[issue] ?? unknownConfig['not_found'];
-    return (
-      <View style={styles.unknownContainer}>
-        <Text style={styles.unknownEmoji}>{uc.emoji}</Text>
-        <Text style={styles.unknownTitle}>{uc.title}</Text>
-        <Text style={styles.unknownText}>{uc.text}</Text>
-        <PressRing borderRadius={18} onPress={onScanAgain} style={styles.scanAgainBtn}>
-          <Text style={styles.scanAgainText}>Try Again</Text>
-        </PressRing>
-      </View>
-    );
-  }
+  const checked = allergens.filter(a => a.enabled && !notChecked.includes(a.name)).map(a => a.name);
+  const title = rating === 'unknown' ? unknownTitle : headline(verdict, allergens);
+  const caption =
+    rating === 'unknown' ? unknownText
+    : rating === 'safe' ? `We didn't find ${orList(checked)} in the text we could read. Check the label yourself before you eat.`
+    : advice(verdict, allergens);
+
+  // Skip values the AI returned as empty or not available.
+  const nutrition = NUTRITION.map(([key, label]) => [label, result.nutritionalInfo?.[key]] as const).filter(([, v]) => typeof v === 'string' && /\d/.test(v));
+  const foreign = !!result.originalLanguage && !/^english$/i.test(result.originalLanguage.trim());
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Animated.View
-        style={[
-          styles.verdictWrap,
-          glow(GRADIENTS[cfg.gradient][1], 0.4, 22),
-          { opacity: cardOpacity, transform: [{ scale: cardScale }] },
-        ]}
-      >
-        <LinearGradient
-          colors={GRADIENTS[cfg.gradient]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.verdictCard}
-        >
-          <View style={styles.verdictBlob} pointerEvents="none" />
-
-          {imageUri && <Image source={{ uri: imageUri }} style={styles.scannedImage} />}
-
-          <Text style={styles.verdictEmoji}>{cfg.emoji}</Text>
-          <Text style={styles.verdictLabel}>{cfg.label}</Text>
-          <Text style={styles.verdictCaption}>{cfg.caption}</Text>
-          {result.hasUnmatchedFlags && (
-            <Text style={styles.verdictCaption}>Something else on this label was flagged that we could not identify. Read the label yourself.</Text>
-          )}
-          {rating === 'warning' && notChecked.length > 0 && (
-            <Text style={styles.verdictCaption}>This scan did not check for {notChecked.join(', ')}. Scan the label again.</Text>
-          )}
-
-          {/* Counts of what was actually found — no invented "safety score". */}
-          <View style={styles.verdictStats}>
-            <View style={styles.verdictStat}>
-              <CountUp value={allDetected.length} style={styles.verdictStatNum} delay={280} />
-              <Text style={styles.verdictStatLabel}>Flagged</Text>
-            </View>
-            <View style={styles.verdictStatDivider} />
-            <View style={styles.verdictStat}>
-              <CountUp value={filteredTrace.length} style={styles.verdictStatNum} delay={380} />
-              <Text style={styles.verdictStatLabel}>Trace risks</Text>
-            </View>
-            <View style={styles.verdictStatDivider} />
-            <View style={styles.verdictStat}>
-              <CountUp value={result.ingredients.length} style={styles.verdictStatNum} delay={480} />
-              <Text style={styles.verdictStatLabel}>Ingredients</Text>
-            </View>
+    <View style={styles.container}>
+      {focused && <StatusBar style={rating === 'danger' ? 'light' : 'dark'} />}
+      <ScrollView contentContainerStyle={{ paddingBottom: 28 }}>
+        <View style={[styles.header, { backgroundColor: tone.bg, paddingTop: insets.top + 22 }]} accessibilityLiveRegion="polite">
+          <View style={[styles.overscroll, { backgroundColor: tone.bg }]} />
+          <View style={styles.headerTop}>
+            <StatusIcon tone={rating} size={68} />
+            {imageUri && <Image source={{ uri: imageUri }} style={styles.photo} accessibilityLabel="Your photo of the label" />}
           </View>
-        </LinearGradient>
-      </Animated.View>
+          {!!result.productName && <Text style={[styles.product, onHeader]} numberOfLines={2}>{result.productName}</Text>}
+          <Text style={[TYPE.display, onHeader]} accessibilityRole="header">{title}</Text>
+          <Text style={[styles.caption, onHeader]}>{caption}</Text>
+          {rating !== 'unknown' && result.hasUnmatchedFlags && (
+            <Text style={[styles.caption, onHeader]}>Something else on this label was flagged that we couldn't identify. Read the label yourself.</Text>
+          )}
+          {(rating === 'warning' || rating === 'danger') && notChecked.length > 0 && (
+            <Text style={[styles.caption, onHeader]}>This scan didn't check for {orList(notChecked)}. Scan the label again.</Text>
+          )}
+        </View>
 
-      {allDetected.length > 0 && (
-        <FadeIn delay={120} style={[styles.section, styles.dangerSection]}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionIcon}>🚨</Text>
-            <View>
-              <Text style={[styles.sectionTitle, { color: '#991b1b' }]}>Contains Your Allergens</Text>
-              <Text style={styles.sectionSubtitle}>These ingredients are directly in this product</Text>
-            </View>
-          </View>
-          {allDetected.map((d, i) => {
-            const severity = highestSeverity(d.matchedAllergens, allergens);
-            const severityStyle = severity === 'fatal'
-              ? { color: '#b91c1c', label: 'FATAL' }
-              : severity === 'intolerance'
-              ? { color: '#c2410c', label: 'INTOLERANCE' }
-              : { color: '#a16207', label: 'MILD' };
-            return (
-              <View key={i} style={styles.allergenRow}>
-                <View style={styles.allergenHeader}>
-                  <Text style={styles.allergenIngredient}>{d.ingredient}</Text>
-                  <Text style={[styles.severityTag, { color: severityStyle.color }]}>{severityStyle.label}</Text>
-                </View>
-                <Text style={styles.allergenMatches}>{d.matchedAllergens.join(', ')}</Text>
-                <Text style={styles.allergenExplanation}>{d.explanation}</Text>
+        {rating !== 'unknown' && (
+          <View style={styles.body}>
+            {detected.length > 0 && (
+              <View>
+                <Text style={TYPE.heading}>In the ingredients</Text>
+                {detected.map((d, i) => (
+                  <View key={i} style={[styles.finding, i > 0 && styles.divided]}>
+                    <View style={styles.findingTop}>
+                      <Text style={[TYPE.item, { flex: 1 }]}>{d.ingredient || d.matchedAllergens.join(', ')}</Text>
+                      <SeverityTag severity={highestSeverity(d.matchedAllergens, allergens)} />
+                    </View>
+                    <Text style={[styles.match, { color: TONES.danger.deep }]}>{d.matchedAllergens.join(', ')}</Text>
+                    {!!d.explanation && <Text style={TYPE.body}>{d.explanation}</Text>}
+                  </View>
+                ))}
               </View>
-            );
-          })}
-          {allDetected.some(d => highestSeverity(d.matchedAllergens, allergens) === 'fatal') && (
-            <View style={styles.fatalNote}>
-              <Text style={styles.fatalNoteText}>⚠️ This product contains a life-threatening allergen. Do not consume.</Text>
-            </View>
-          )}
-        </FadeIn>
-      )}
+            )}
 
-      {filteredTrace.length > 0 && (
-        <FadeIn delay={190} style={[styles.section, styles.warningSection]}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionIcon}>⚠️</Text>
-            <View>
-              <Text style={[styles.sectionTitle, { color: '#92400e' }]}>Cross-Contamination Risk</Text>
-              <Text style={styles.sectionSubtitle}>Not an ingredient, but produced near your allergens</Text>
-            </View>
+            {traces.length > 0 && (
+              <View>
+                <Text style={TYPE.heading}>Possible traces</Text>
+                {traces.map((t, i) => (
+                  <View key={i} style={[styles.finding, i > 0 && styles.divided]}>
+                    <View style={styles.findingTop}>
+                      <Text style={[TYPE.item, { flex: 1 }]}>{t.allergens.join(', ')}</Text>
+                      <SeverityTag severity={highestSeverity(t.allergens, allergens)} />
+                    </View>
+                    <Text style={TYPE.body}>{t.warning}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {result.ingredients.length > 0 && (
+              <View>
+                <Text style={TYPE.heading}>All ingredients</Text>
+                <Text style={styles.ingredients}>{highlightIngredients(result.ingredients, detected)}</Text>
+              </View>
+            )}
+
+            {foreign && !!result.translation && (
+              <View>
+                <Text style={TYPE.heading}>In English</Text>
+                <Text style={styles.ingredients}>{result.translation}</Text>
+                <Text style={TYPE.small}>Translated from {result.originalLanguage} by AI, so it may have mistakes.</Text>
+              </View>
+            )}
+
+            {nutrition.length > 0 && (
+              <View>
+                <Text style={TYPE.heading}>Nutrition</Text>
+                <View style={styles.nutrition}>
+                  {nutrition.map(([label, value]) => (
+                    <View key={label} style={styles.nutrient}>
+                      <Text style={TYPE.small}>{label}</Text>
+                      <Text style={TYPE.item}>{value}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {rating !== 'safe' && <Text style={TYPE.small}>EatSurely can miss things. Always read the label yourself before you eat.</Text>}
           </View>
-          {filteredTrace.map((t, i) => (
-            <View key={i} style={styles.traceRow}>
-              <Text style={styles.traceAllergens}>{t.allergens.join(', ')}</Text>
-              <Text style={styles.traceWarning}>{t.warning}</Text>
-            </View>
-          ))}
-        </FadeIn>
-      )}
-
-      {result.ingredients.length > 0 && (
-        <FadeIn delay={260} style={styles.section}>
-          <Text style={styles.sectionTitle}>Ingredients</Text>
-          <Text style={styles.ingredients}>
-            {highlightIngredients(result.ingredients, allDetected)}
-          </Text>
-        </FadeIn>
-      )}
-
-      <FadeIn delay={330}>
-        <PressRing borderRadius={18} onPress={onScanAgain} style={styles.scanAgainBtn}>
-          <Text style={styles.scanAgainText}>Scan Another</Text>
-        </PressRing>
-
-        <Text style={styles.footerDisclaimer}>
-          Results are based on image analysis and may not be complete. Always check the product label before consuming.
-        </Text>
-      </FadeIn>
-    </ScrollView>
+        )}
+      </ScrollView>
+      <View style={styles.footer}>
+        <Button label={rating === 'unknown' ? 'Try again' : 'Scan another'} icon="camera" onPress={onScanAgain} />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:          { flex: 1, backgroundColor: '#fff' },
-  content:            { padding: 20, paddingBottom: 40 },
-  verdictWrap:        { borderRadius: RADIUS.xl, marginBottom: 20 },
-  verdictCard:        { borderRadius: RADIUS.xl, padding: 24, alignItems: 'center', overflow: 'hidden' },
-  verdictBlob:        { position: 'absolute', top: -70, right: -50, width: 190, height: 190, borderRadius: 95, backgroundColor: 'rgba(255,255,255,0.12)' },
-  scannedImage:       { width: '100%', height: 150, borderRadius: RADIUS.md, marginBottom: 18, resizeMode: 'cover' },
-  verdictEmoji:       { fontSize: 52, marginBottom: 10 },
-  verdictLabel:       { fontSize: 26, fontWeight: '800', color: '#fff', textAlign: 'center', letterSpacing: -0.5 },
-  verdictCaption:     { fontSize: 13, color: 'rgba(255,255,255,0.85)', textAlign: 'center', marginTop: 6, lineHeight: 19, paddingHorizontal: 8 },
-  verdictStats:       { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', marginTop: 20, paddingTop: 18, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.25)' },
-  verdictStat:        { flex: 1, alignItems: 'center' },
-  verdictStatNum:     { fontSize: 24, fontWeight: '800', color: '#fff' },
-  verdictStatLabel:   { fontSize: 11, fontWeight: '600', color: 'rgba(255,255,255,0.8)', marginTop: 2 },
-  verdictStatDivider: { width: 1, height: 26, backgroundColor: 'rgba(255,255,255,0.25)' },
-  section:            { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: BORDER },
-  dangerSection:      { backgroundColor: '#fff1f2', borderColor: '#fca5a5' },
-  warningSection:     { backgroundColor: '#fffbeb', borderColor: '#fcd34d' },
-  sectionHeaderRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 14 },
-  sectionIcon:        { fontSize: 22, marginTop: 1 },
-  sectionTitle:       { fontSize: 15, fontWeight: '700', color: BLACK, marginBottom: 2 },
-  sectionSubtitle:    { fontSize: 12, color: GRAY },
-  allergenRow:        { borderLeftWidth: 3, borderLeftColor: '#ef4444', paddingLeft: 12, marginBottom: 12 },
-  allergenHeader:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  allergenIngredient: { fontSize: 14, fontWeight: '700', color: BLACK, flex: 1 },
-  severityTag:        { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  allergenMatches:    { fontSize: 12, color: '#ef4444', fontWeight: '600', marginTop: 2 },
-  allergenExplanation:{ fontSize: 12, color: GRAY, marginTop: 2 },
-  traceRow:           { borderLeftWidth: 3, borderLeftColor: '#f59e0b', paddingLeft: 12, marginBottom: 8 },
-  traceAllergens:     { fontSize: 12, fontWeight: '700', color: '#92400e', marginBottom: 2 },
-  traceWarning:       { fontSize: 13, color: '#78350f' },
-  ingredients:        { fontSize: 13, color: GRAY, lineHeight: 20 },
-  unknownContainer:   { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 36, backgroundColor: '#fff' },
-  unknownEmoji:       { fontSize: 64, marginBottom: 20 },
-  unknownTitle:       { fontSize: 22, fontWeight: '800', color: BLACK, textAlign: 'center', marginBottom: 12 },
-  unknownText:        { fontSize: 15, color: GRAY, textAlign: 'center', lineHeight: 24, marginBottom: 32 },
-  fatalNote:          { marginTop: 12, backgroundColor: '#fff7ed', borderRadius: 10, padding: 10, borderLeftWidth: 3, borderLeftColor: '#f97316' },
-  fatalNoteText:      { fontSize: 12, color: '#9a3412', lineHeight: 17 },
-  scanAgainBtn:       { backgroundColor: PURPLE, borderRadius: 18, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
-  scanAgainText:      { color: '#fff', fontWeight: '700', fontSize: 16 },
-  footerDisclaimer:   { marginTop: 20, fontSize: 11, color: MUTED, textAlign: 'center', lineHeight: 16, paddingHorizontal: 8 },
+  container:   { flex: 1, backgroundColor: COLORS.white },
+  overscroll:  { position: 'absolute', top: -600, left: 0, right: 0, height: 600 },
+  header:      { paddingHorizontal: 24, paddingBottom: 24, borderBottomWidth: 2.5, borderColor: COLORS.ink },
+  headerTop:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+  photo:       { ...OUTLINE, width: 68, height: 68, borderRadius: 14, backgroundColor: COLORS.mist },
+  product:     { fontSize: 17, lineHeight: 22, fontWeight: '600', marginBottom: 2 },
+  caption:     { fontSize: 17, lineHeight: 24, marginTop: 8 },
+  body:        { paddingHorizontal: 24, paddingTop: 24, gap: 28 },
+  finding:     { paddingVertical: 12, gap: 2 },
+  findingTop:  { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  divided:     { borderTopWidth: 1, borderColor: COLORS.line },
+  match:       { fontSize: 15, lineHeight: 20, fontWeight: '700' },
+  ingredients: { fontSize: 17, lineHeight: 27, color: COLORS.ink, marginVertical: 6 },
+  highlight:   { backgroundColor: COLORS.lens, fontWeight: '700' },
+  nutrition:   { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, rowGap: 14 },
+  nutrient:    { width: '33.3%' },
+  footer:      { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 12, borderTopWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white },
 });
