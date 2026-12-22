@@ -18,6 +18,7 @@ import ScanScreen from './src/screens/ScanScreen';
 import ResultScreen from './src/screens/ResultScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import FindFoodScreen from './src/screens/FindFoodScreen';
 
 import { Allergen, AllergenSeverity, HistoryItem, ScanResult, Profile } from './src/types';
 import { DEFAULT_ALLERGENS } from './src/constants';
@@ -291,6 +292,13 @@ export default function App() {
               : <ScanScreen allergens={allergens} onResult={handleResult} isOnline={isOnline} />
           }
         </Tab.Screen>
+
+        {/* Prototype: shown in development only, so unchecked data can't reach the App Store. */}
+        {__DEV__ && (
+          <Tab.Screen name="Find Food" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>🍔</Text> }}>
+            {() => <FindFoodScreen allergens={allergens} />}
+          </Tab.Screen>
+        )}
 
         <Tab.Screen name="History" options={{ tabBarIcon: () => <Text style={{ fontSize: 20 }}>🕐</Text> }}>
           {() => (
