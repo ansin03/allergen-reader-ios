@@ -23,7 +23,7 @@ import FindFoodScreen from './src/screens/FindFoodScreen';
 import { Allergen, AllergenSeverity, HistoryItem, ScanResult, Profile } from './src/types';
 import { DEFAULT_ALLERGENS } from './src/constants';
 import { getToken, clearToken, allergensApi, historyApi, authApi, ApiError, cancelRequests } from './src/services/api';
-import { mergeLists, nameKey, sameList } from './src/services/lists';
+import { dedupe, mergeLists, nameKey, sameList } from './src/services/lists';
 
 // hasOnboarded is missing for people who signed in before it was stored; they are past setup.
 interface AuthUser { name: string; email: string; hasOnboarded?: boolean; }
@@ -33,6 +33,7 @@ const GUEST_KEY = 'as_guest_allergens';
 // Changes not yet on the server, with the list they were made from.
 interface Pending { base: Allergen[]; list: Allergen[] }
 const pendingKey = (email: string) => `as_pending_allergens:${email}`;
+const offerKey = (email: string) => `as_guest_offer:${email}`; // a guest's list, waiting for a yes or no
 const setupKey = (email: string) => `as_setup_allergens:${email}`; // a guest's list, waiting to start a new account
 
 async function readJson<T>(key: string): Promise<T | null> {
@@ -99,6 +100,16 @@ export default function App() {
         const theirs = await allergensApi.get();
         const merged = mergeLists(agreed.current, next, theirs);
         if (session.current !== mine) return false;
+        if (merged.length > 100) {
+          // Only possible when two phones both added some. Show everything so the person can choose what to remove.
+          agreed.current = theirs;
+          pendingAllergenSync.current = merged;
+          storePending({ base: theirs, list: merged });
+          setSyncError(true);
+          if (sameList(merged, next)) Alert.alert('List is full', 'Together with changes from your other phone you have more than 100 allergens. Remove some in Settings to save.');
+          else setAllergens(merged);
+          return false;
+        }
         try {
           await allergensApi.update(merged, theirs);
         } catch (err) {
@@ -178,7 +189,7 @@ export default function App() {
       ]);
       if (session.current !== mine) return;
       const pending = Array.isArray(stored?.list) && Array.isArray(stored?.base) ? stored : null;
-      const list = pending ? mergeLists(pending.base, pending.list, theirs) : theirs;
+      const list = pending ? mergeLists(pending.base, pending.list, theirs) : dedupe(theirs);
       agreed.current = theirs;
       setLoadFailed(false);
 
@@ -199,8 +210,12 @@ export default function App() {
       if (account.hasOnboarded !== true) markOnboarded(account);
       owesOnboard.current = account.hasOnboarded === false;
       if (pending || owesOnboard.current) syncAllergens(list);
+      // Move a guest's list to this account, and keep it until the question is answered.
+      if (guest) await AsyncStorage.setItem(offerKey(account.email), JSON.stringify(guest));
       await AsyncStorage.removeItem(GUEST_KEY);
-      if (guest) offerGuestList(guest, list);
+      const offer = await readJson<Allergen[]>(offerKey(account.email));
+      if (session.current !== mine) return;
+      if (offer) offerGuestList(offer, list, account.email);
       loadHistory(mine);
     } catch (err) {
       if (session.current !== mine) return;
@@ -220,12 +235,13 @@ export default function App() {
   };
 
   // Someone used the app as a guest and then signed in to an account that has its own list.
-  const offerGuestList = (guest: Allergen[], account: Allergen[]) => {
+  const offerGuestList = (guest: Allergen[], account: Allergen[], email: string) => {
+    const answered = () => { AsyncStorage.removeItem(offerKey(email)).catch(() => {}); };
     const missing = guest.filter(g => g.enabled && !account.some(a => a.enabled && nameKey(a.name) === nameKey(g.name)));
-    if (missing.length === 0) return;
+    if (missing.length === 0) { answered(); return; }
     Alert.alert('Add your guest allergens?', `You're now using this account's list. As a guest you also had: ${missing.map(m => m.name).join(', ')}.`, [
-      { text: 'Keep account list', style: 'cancel' },
-      { text: 'Add them', onPress: () => setAllergens(now => mergeLists([], now, missing)) },
+      { text: 'Keep account list', style: 'cancel', onPress: answered },
+      { text: 'Add them', onPress: () => { answered(); setAllergens(now => mergeLists([], now, missing)); } },
     ]);
   };
 
@@ -320,7 +336,7 @@ export default function App() {
     const mine = session.current;
     const email = user?.email;
     await authApi.deleteAccount();
-    if (email) await AsyncStorage.multiRemove([pendingKey(email), setupKey(email)]);
+    if (email) await AsyncStorage.multiRemove([pendingKey(email), setupKey(email), offerKey(email)]);
     if (session.current !== mine) return; // someone else has signed in since
     await signOut();
     if (email) await storePending(null, email);
