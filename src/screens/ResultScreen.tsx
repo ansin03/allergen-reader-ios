@@ -76,10 +76,11 @@ export default function ResultScreen({ result, allergens, imageUri, onScanAgain 
       blurry:     { emoji: '📷', title: 'Photo Too Blurry', text: 'The image is not clear enough to safely read the ingredient list. Please retake a sharp, in-focus photo.' },
       incomplete: { emoji: '✂️', title: 'Ingredient List Cut Off', text: 'The ingredient list appears to be cut off or partially visible. Please retake to capture the full list.' },
       unverified: { emoji: '⚠️', title: 'Could Not Confirm This Is Safe', text: 'Something on this label was flagged, but we could not match it to your allergens. Do not treat this product as safe. Read the label yourself, or try another photo.' },
+      noAllergens: { emoji: '📝', title: 'Nothing To Check For', text: 'No allergens are switched on, so this label was not compared with anything. Turn on what you avoid in Settings, then scan again.' },
       notChecked: { emoji: '🔄', title: 'Scan This Again', text: result.checkedAllergens ? `This scan did not check for ${notChecked.join(', ')}. Your list has changed since, so scan the label again.` : 'This is an older scan, and we can\'t tell which allergens it checked for. Scan the label again to be sure.' },
       not_found:  { emoji: '🔍', title: 'No Ingredient List Found', text: 'The photo doesn\'t show an ingredient list. Please scan the back or side of the packaging where ingredients are listed.' },
     };
-    const issue = reason === 'unverified' || reason === 'notChecked' ? reason : result.imageIssue ?? 'not_found';
+    const issue = reason && reason !== 'unreadable' ? reason : result.imageIssue ?? 'not_found';
     const uc = unknownConfig[issue] ?? unknownConfig['not_found'];
     return (
       <View style={styles.unknownContainer}>

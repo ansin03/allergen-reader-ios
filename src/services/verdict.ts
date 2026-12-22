@@ -14,7 +14,7 @@ export function highestSeverity(names: string[], allergens: Allergen[]): Allerge
 export interface Verdict {
   rating: 'safe' | 'warning' | 'danger' | 'unknown';
   /** Why the rating is unknown. */
-  reason?: 'unreadable' | 'unverified' | 'notChecked';
+  reason?: 'unreadable' | 'unverified' | 'notChecked' | 'noAllergens';
   /** Allergens switched on now that this scan did not look for. */
   notChecked: string[];
   detected: DetectedAllergen[];
@@ -70,8 +70,8 @@ export function getVerdict(result: ScanResult, allergens: Allergen[]): Verdict {
   if (traces.some(t => highestSeverity(t.allergens, allergens) === 'fatal')) return verdict('danger');
   if (traces.length > 0) return verdict('warning');
   if (ingredients.length === 0 || result.imageIssue) return verdict('unknown', 'unreadable');
-  // With nothing switched on, the user was already warned before scanning.
-  if (enabled.length === 0) return verdict('safe');
+  // Nothing to compare the label with is not the same as safe.
+  if (enabled.length === 0) return verdict('unknown', 'noAllergens');
 
   // Nothing matched, but the AI flagged the product. That is only fine if every
   // flag is for an allergen that was on the list then and is switched off now.

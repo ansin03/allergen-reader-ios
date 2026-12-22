@@ -212,7 +212,7 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
           )}
         </View>
 
-        <PressRing borderRadius={12} onPress={onGuest} style={styles.guestBtn}>
+        <PressRing borderRadius={12} disabled={loading} onPress={onGuest} style={styles.guestBtn}>
           <Text style={styles.guestText}>Continue without an account</Text>
         </PressRing>
         <Text style={styles.guestNote}>Scan labels instantly — sign up later to sync your profile across devices</Text>

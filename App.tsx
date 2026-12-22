@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, ActivityIndicator, StyleSheet, Text, Alert, TouchableOpacity } from 'react-native';
+import { View, ActivityIndicator, AppState, StyleSheet, Text, Alert, TouchableOpacity } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
@@ -21,14 +21,18 @@ import SettingsScreen from './src/screens/SettingsScreen';
 
 import { Allergen, AllergenSeverity, HistoryItem, ScanResult, Profile } from './src/types';
 import { DEFAULT_ALLERGENS } from './src/constants';
-import { getToken, clearToken, allergensApi, historyApi, authApi, ApiError } from './src/services/api';
+import { getToken, clearToken, allergensApi, historyApi, authApi, ApiError, cancelRequests } from './src/services/api';
+import { mergeLists, nameKey, sameList } from './src/services/lists';
 
 // hasOnboarded is missing for people who signed in before it was stored; they are past setup.
 interface AuthUser { name: string; email: string; hasOnboarded?: boolean; }
 
 const USER_KEY = 'as_user';
 const GUEST_KEY = 'as_guest_allergens';
-const pendingKey = (email: string) => `as_pending_allergens:${email}`; // a list not yet on the server
+// Changes not yet on the server, with the list they were made from.
+interface Pending { base: Allergen[]; list: Allergen[] }
+const pendingKey = (email: string) => `as_pending_allergens:${email}`;
+const setupKey = (email: string) => `as_setup_allergens:${email}`; // a guest's list, waiting to start a new account
 
 async function readJson<T>(key: string): Promise<T | null> {
   try { return JSON.parse((await AsyncStorage.getItem(key)) ?? 'null'); } catch { return null; }
@@ -48,6 +52,7 @@ export default function App() {
   const [scanTab,         setScanTab]        = useState<'scan' | 'result'>('scan');
   const [isOnline,        setIsOnline]       = useState(true);
   const [syncError,       setSyncError]      = useState(false);
+  const [historyFailed,   setHistoryFailed]  = useState(false);
   const [setupAllergens,  setSetupAllergens] = useState<Allergen[] | undefined>(undefined);
   // True when the user's saved allergens could not be loaded. The app is blocked
   // while this is set: scanning against the defaults could miss their allergens.
@@ -62,41 +67,84 @@ export default function App() {
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
 
+  // The last list this phone and the server agreed on.
+  const agreed = useRef<Allergen[]>([]);
+  // Setup is only reported as done once a list has reached the server.
+  const owesOnboard = useRef(false);
+  const scanNumber = useRef(0);
+
   // Unsaved changes are kept on the phone too, so closing the app can't lose them.
   // Writes are queued to keep them in order.
   const storage = useRef<Promise<unknown>>(Promise.resolve());
-  const storePending = (list: Allergen[] | null, email = userRef.current?.email) => {
+  const storePending = (pending: Pending | null, email = userRef.current?.email) => {
     storage.current = storage.current
-      .then(() => { if (email) return list ? AsyncStorage.setItem(pendingKey(email), JSON.stringify(list)) : AsyncStorage.removeItem(pendingKey(email)); })
+      .then(() => { if (email) return pending ? AsyncStorage.setItem(pendingKey(email), JSON.stringify(pending)) : AsyncStorage.removeItem(pendingKey(email)); })
       .catch(() => {});
     return storage.current;
   };
 
-  // Saves one list at a time and always finishes with the newest, so quick
-  // changes can't reach the server out of order. Resolves to false on failure.
+  // Saves one change at a time. Each save first fetches the server's list and
+  // merges into it, so changes made on another phone are kept. Resolves to false on failure.
   const syncAllergens = async (list: Allergen[]): Promise<boolean> => {
     pendingAllergenSync.current = list;
-    storePending(list);
+    storePending({ base: agreed.current, list });
     if (syncing.current) return true;
     syncing.current = true;
     const mine = session.current;
     try {
       while (pendingAllergenSync.current) {
         const next: Allergen[] = pendingAllergenSync.current;
-        await allergensApi.update(next);
+        const merged = mergeLists(agreed.current, next, await allergensApi.get());
         if (session.current !== mine) return false;
-        if (pendingAllergenSync.current === next) pendingAllergenSync.current = null;
+        await allergensApi.update(merged);
+        if (session.current !== mine) return false;
+        agreed.current = merged;
+        if (pendingAllergenSync.current === next) {
+          pendingAllergenSync.current = null;
+        } else {
+          // Changed again while saving: carry the newer change over to the merged list.
+          pendingAllergenSync.current = mergeLists(next, pendingAllergenSync.current, merged);
+          storePending({ base: merged, list: pendingAllergenSync.current });
+        }
+        if (!sameList(merged, next)) setAllergens(shown => mergeLists(next, shown, merged));
       }
       storePending(null);
       setSyncError(false);
+      if (owesOnboard.current) {
+        owesOnboard.current = false;
+        authApi.onboard().catch(() => {}); // if this fails, the saved list still shows setup is done
+      }
       return true;
-    } catch {
-      if (session.current === mine) setSyncError(true);
+    } catch (err) {
+      if (session.current !== mine) return false;
+      if (err instanceof ApiError && err.status === 401) {
+        await signOut();
+        Alert.alert('Please sign in again', 'Your sign-in expired. Your latest allergen changes are kept on this phone and will save when you sign back in.');
+      } else {
+        setSyncError(true);
+      }
       return false;
     } finally {
       if (session.current === mine) syncing.current = false;
     }
   };
+
+  // Pick up changes made on another phone when the app comes back to the front.
+  const refreshAllergens = useRef(async () => {});
+  refreshAllergens.current = async () => {
+    if (!user || isGuest || !appReady || loadFailed || showOnboarding || syncing.current || pendingAllergenSync.current) return;
+    const mine = session.current;
+    const theirs = await allergensApi.get().catch(() => null);
+    if (!theirs || session.current !== mine || syncing.current || pendingAllergenSync.current) return;
+    const base = agreed.current;
+    if (sameList(base, theirs)) return;
+    agreed.current = theirs;
+    setAllergens(shown => mergeLists(base, shown, theirs));
+  };
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshAllergens.current(); });
+    return () => sub.remove();
+  }, []);
 
   // ── Offline detection ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -114,39 +162,68 @@ export default function App() {
     const mine = session.current;
     setAppReady(false);
     try {
-      const [saved, pending] = await Promise.all([
+      const [theirs, stored, guest] = await Promise.all([
         allergensApi.get(),
-        readJson<Allergen[]>(pendingKey(account.email)),
+        readJson<Pending>(pendingKey(account.email)),
+        readJson<Allergen[]>(GUEST_KEY),
       ]);
       if (session.current !== mine) return;
-      const unsaved = Array.isArray(pending) ? pending : null;
-      const list = unsaved ?? saved;
+      const pending = Array.isArray(stored?.list) && Array.isArray(stored?.base) ? stored : null;
+      const list = pending ? mergeLists(pending.base, pending.list, theirs) : theirs;
+      agreed.current = theirs;
       setLoadFailed(false);
-      if (account.hasOnboarded === false && list.length === 0) {
-        setSetupAllergens((await readJson<Allergen[]>(GUEST_KEY)) ?? undefined);
+
+      // The flag is missing for anyone who last signed in with an older version.
+      // With no list either, they may never have finished setup.
+      if (account.hasOnboarded !== true && list.length === 0) {
+        // Move a guest's list to this account so nobody else can be given it.
+        if (guest) await AsyncStorage.setItem(setupKey(account.email), JSON.stringify(guest));
+        await AsyncStorage.removeItem(GUEST_KEY);
+        const start = await readJson<Allergen[]>(setupKey(account.email));
+        if (session.current !== mine) return;
+        setSetupAllergens(start ?? undefined);
         setShowOnboarding(true);
         return;
       }
+
       setAllergens(list); // may be empty: never fall back to the defaults
-      if (account.hasOnboarded === false) finishOnboarding(account); // has a list, so setup was done
-      if (unsaved) syncAllergens(unsaved);
-      const savedHistory = await historyApi.get().catch(() => []);
-      if (session.current === mine) setHistory(savedHistory);
+      if (account.hasOnboarded !== true) markOnboarded(account);
+      owesOnboard.current = account.hasOnboarded === false;
+      if (pending || owesOnboard.current) syncAllergens(list);
+      await AsyncStorage.removeItem(GUEST_KEY);
+      if (guest) offerGuestList(guest, list);
+      loadHistory(mine);
     } catch (err) {
       if (session.current !== mine) return;
-      if (err instanceof ApiError && err.status === 401) await signOut(true); // session expired
+      if (err instanceof ApiError && err.status === 401) await signOut();
       else setLoadFailed(true);
     } finally {
       if (session.current === mine || !userRef.current) setAppReady(true);
     }
   };
 
-  const finishOnboarding = (account: AuthUser) => {
+  const loadHistory = async (mine: number) => {
+    const past = await historyApi.get().catch(() => null);
+    if (session.current !== mine) return;
+    setHistoryFailed(past === null);
+    // A scan may have finished while this was loading.
+    if (past) setHistory(now => [...now, ...past].slice(0, 50));
+  };
+
+  // Someone used the app as a guest and then signed in to an account that has its own list.
+  const offerGuestList = (guest: Allergen[], account: Allergen[]) => {
+    const missing = guest.filter(g => g.enabled && !account.some(a => a.enabled && nameKey(a.name) === nameKey(g.name)));
+    if (missing.length === 0) return;
+    Alert.alert('Add your guest allergens?', `You're now using this account's list. As a guest you also had: ${missing.map(m => m.name).join(', ')}.`, [
+      { text: 'Keep account list', style: 'cancel' },
+      { text: 'Add them', onPress: () => setAllergens(now => mergeLists([], now, missing)) },
+    ]);
+  };
+
+  const markOnboarded = (account: AuthUser) => {
     const done = { ...account, hasOnboarded: true };
     setUser(done);
     AsyncStorage.setItem(USER_KEY, JSON.stringify(done)).catch(() => {});
-    // If this fails, a saved list still tells the next sign-in that setup is done.
-    authApi.onboard().catch(() => {});
   };
 
   // ── Restore session on launch ────────────────────────────────────────────────
@@ -165,6 +242,7 @@ export default function App() {
     if (showOnboarding || loadFailed || !appReady) return;
     if (isGuest) { AsyncStorage.setItem(GUEST_KEY, JSON.stringify(allergens)).catch(() => {}); return; }
     if (!user) return;
+    if (!pendingAllergenSync.current && !syncing.current && sameList(allergens, agreed.current)) return;
     syncAllergens(allergens);
   }, [allergens]);
 
@@ -182,11 +260,11 @@ export default function App() {
       AsyncStorage.setItem(GUEST_KEY, JSON.stringify(profile.allergens)).catch(() => {});
       return;
     }
-    // Setup counts as done only once the list is on the phone or the server.
-    const saving = syncAllergens(profile.allergens);
-    await storage.current;
-    finishOnboarding(user);
-    if (await saving) AsyncStorage.removeItem(GUEST_KEY).catch(() => {});
+    owesOnboard.current = true;
+    syncAllergens(profile.allergens);
+    await storage.current; // on the phone now, so setup can't be asked for again
+    markOnboarded(user);
+    AsyncStorage.removeItem(setupKey(user.email)).catch(() => {});
   };
 
   const handleGuest = async () => {
@@ -196,11 +274,14 @@ export default function App() {
     setAppReady(true);
   };
 
-  const signOut = async (keepUnsaved: boolean) => {
+  // Unsaved changes stay on the phone and are saved at the next sign-in to that account.
+  const signOut = async () => {
     session.current++;
+    cancelRequests();
     syncing.current = false;
     pendingAllergenSync.current = null;
-    if (!keepUnsaved) storePending(null);
+    agreed.current = [];
+    owesOnboard.current = false;
     await clearToken();
     await AsyncStorage.removeItem(USER_KEY);
     setUser(null);
@@ -208,6 +289,7 @@ export default function App() {
     setShowOnboarding(false);
     setAllergens(DEFAULT_ALLERGENS);
     setHistory([]);
+    setHistoryFailed(false);
     setCurrentResult(null);
     setCurrentImageUri(undefined);
     setScanTab('scan');
@@ -216,24 +298,35 @@ export default function App() {
     setAppReady(true);
   };
 
-  const handleLogout = () => {
-    if (!pendingAllergenSync.current) { signOut(false); return; }
-    Alert.alert('Changes not saved', 'Your latest allergen changes have not reached your account yet. If you sign out now, they will be lost.', [
+  const handleLogout = async () => {
+    const unsaved = pendingAllergenSync.current || (user && await readJson(pendingKey(user.email)));
+    if (!unsaved) { signOut(); return; }
+    Alert.alert('Changes not saved yet', 'Your latest allergen changes have not reached your account. They will stay on this phone and save the next time you sign in here.', [
       { text: 'Stay signed in', style: 'cancel' },
-      { text: 'Sign out anyway', style: 'destructive', onPress: () => { signOut(false); } },
+      { text: 'Sign out', onPress: () => { signOut(); } },
     ]);
   };
 
   const handleDeleteAccount = async () => {
+    const mine = session.current;
+    const email = user?.email;
     await authApi.deleteAccount();
-    await signOut(false);
+    if (email) await AsyncStorage.multiRemove([pendingKey(email), setupKey(email)]);
+    if (session.current !== mine) return; // someone else has signed in since
+    await signOut();
+    if (email) await storePending(null, email);
   };
 
   const handleToggle = (id: string) =>
     setAllergens(prev => prev.map(a => a.id === id ? { ...a, enabled: !a.enabled } : a));
 
-  const handleAdd = (name: string, severity: AllergenSeverity) => {
-    if (allergens.some(a => a.name.toLowerCase() === name.toLowerCase())) {
+  const handleAdd = (typed: string, severity: AllergenSeverity) => {
+    const name = typed.trim().replace(/\s+/g, ' ');
+    if (allergens.length >= 100) {
+      Alert.alert('List is full', 'You can have up to 100 allergens. Remove one to add another.');
+      return;
+    }
+    if (allergens.some(a => nameKey(a.name) === nameKey(name))) {
       Alert.alert('Already exists', `"${name}" is already in your allergen list.`);
       return;
     }
@@ -242,8 +335,13 @@ export default function App() {
 
   const handleRemove = (id: string) => setAllergens(prev => prev.filter(a => a.id !== id));
 
+  const handleScanStart = () => {
+    const [mine, number] = [session.current, ++scanNumber.current];
+    return () => session.current === mine && scanNumber.current === number;
+  };
+
   const thisSession = session.current;
-  const handleResult = (result: ScanResult, imageUri?: string) => {
+  const handleResult = (result: ScanResult, imageUri: string, isCurrent: () => boolean) => {
     if (session.current !== thisSession) return; // signed out while the scan was running
     const item: HistoryItem = { ...result, id: Date.now().toString(), profileId: 'default', imageUrl: imageUri };
     setHistory(prev => [item, ...prev].slice(0, 50));
@@ -251,6 +349,7 @@ export default function App() {
       // History item saved locally; server sync failed silently — not critical
       console.warn('[EatSurely] Failed to sync history item to server');
     });
+    if (!isCurrent()) return; // kept in History, but something newer is on screen
     setCurrentResult(result);
     setCurrentImageUri(imageUri);
     setScanTab('result');
@@ -258,6 +357,7 @@ export default function App() {
   };
 
   const handleViewHistoryItem = (item: HistoryItem) => {
+    scanNumber.current++; // a scan still running must not replace what they opened
     setCurrentResult(item);
     setCurrentImageUri(item.imageUrl);
     setScanTab('result');
@@ -266,6 +366,7 @@ export default function App() {
 
   const handleClearHistory = () => {
     setHistory([]);
+    setHistoryFailed(false);
     if (!isGuest) historyApi.clear().catch(() => {});
   };
 
@@ -357,7 +458,7 @@ export default function App() {
           {() =>
             scanTab === 'result' && currentResult
               ? <ResultScreen result={currentResult} allergens={allergens} imageUri={currentImageUri} onScanAgain={() => { setCurrentResult(null); setCurrentImageUri(undefined); setScanTab('scan'); }} />
-              : <ScanScreen allergens={allergens} onResult={handleResult} isOnline={isOnline} />
+              : <ScanScreen allergens={allergens} onResult={handleResult} onScanStart={handleScanStart} isOnline={isOnline} />
           }
         </Tab.Screen>
 
@@ -366,6 +467,7 @@ export default function App() {
             <HistoryScreen
               history={history}
               allergens={allergens}
+              loadFailed={historyFailed}
               onViewItem={handleViewHistoryItem}
               onClearHistory={handleClearHistory}
               onStartScan={() => { setScanTab('scan'); }}
